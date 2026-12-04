@@ -95,6 +95,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   const [colunasOcultas, setColunasOcultas] = useState([]);
   const [mostrarColunas, setMostrarColunas] = useState(false);
   const [importandoEmcCtc, setImportandoEmcCtc] = useState(false);
+  const [limpandoEtapa, setLimpandoEtapa] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState('');
 
@@ -558,6 +559,85 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
     }
   }
 
+  async function limparEtapaAtual() {
+    if (!etapaAtual || limpandoEtapa) return;
+    setLimpandoEtapa(true);
+
+    try {
+      const [{ count: totalItens, error: erroContagemItens }, { count: totalProcessos, error: erroContagemProcessos }] =
+        await Promise.all([
+          supabase
+            .from('planejamento_itens')
+            .select('id', { count: 'exact', head: true })
+            .eq('ano', ano)
+            .eq('etapa', etapaAtual),
+          supabase
+            .from('planejamento_processos')
+            .select('id', { count: 'exact', head: true })
+            .eq('ano', ano)
+            .eq('etapa', etapaAtual),
+        ]);
+      if (erroContagemItens || erroContagemProcessos) {
+        throw new Error((erroContagemItens || erroContagemProcessos).message);
+      }
+
+      const quantidadeItens = totalItens || 0;
+      const quantidadeProcessos = totalProcessos || 0;
+      if (!quantidadeItens && !quantidadeProcessos) {
+        setFeedback(`A Etapa ${etapaAtual} de ${ano} já está vazia.`);
+        return;
+      }
+      if (
+        !window.confirm(
+          `Apagar permanentemente ${quantidadeItens} item(ns) e ${quantidadeProcessos} processo(s) do Planejamento — Etapa ${etapaAtual}, ano ${ano}? Isso não apaga nem altera a planilha Google.`
+        )
+      ) {
+        setFeedback('Limpeza cancelada.');
+        return;
+      }
+
+      const { data: processosRemovidos, error: erroProcessos } = await supabase
+        .from('planejamento_processos')
+        .delete()
+        .eq('ano', ano)
+        .eq('etapa', etapaAtual)
+        .select('id');
+      if (erroProcessos) {
+        throw new Error(`Não foi possível apagar os processos: ${erroProcessos.message}`);
+      }
+      if ((processosRemovidos || []).length !== quantidadeProcessos) {
+        throw new Error(
+          `Foram apagados ${processosRemovidos?.length || 0} de ${quantidadeProcessos} processos; os itens não foram alterados.`
+        );
+      }
+
+      const { data: itensRemovidos, error: erroItens } = await supabase
+        .from('planejamento_itens')
+        .delete()
+        .eq('ano', ano)
+        .eq('etapa', etapaAtual)
+        .select('id');
+      if (erroItens || (itensRemovidos || []).length !== quantidadeItens) {
+        setFeedback(
+          `❌ Os processos foram apagados, mas os itens não foram totalmente removidos: ${
+            erroItens?.message || `foram removidos ${itensRemovidos?.length || 0} de ${quantidadeItens}`
+          }. Você pode tentar limpar novamente.`
+        );
+        await carregarDados();
+        return;
+      }
+
+      setEditandoId(null);
+      setNovoItem(CAMPOS_INICIAIS);
+      setFeedback(`✅ Etapa ${etapaAtual} de ${ano} limpa no app. A planilha Google não foi alterada.`);
+      await carregarDados();
+    } catch (error) {
+      setFeedback(`❌ Erro ao limpar a Etapa ${etapaAtual}: ${error.message}`);
+    } finally {
+      setLimpandoEtapa(false);
+    }
+  }
+
   function exportarCSV() {
     const csv = Papa.unparse(
       itensFiltrados.map((i) => ({
@@ -869,6 +949,15 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
               >
                 <Download className="w-3.5 h-3.5" />
                 Exportar CSV
+              </button>
+              <button
+                onClick={limparEtapaAtual}
+                disabled={limpandoEtapa}
+                title="Apaga apenas dados importados no app para a etapa e o ano selecionados; não altera a planilha Google."
+                className="bg-red-50 border border-red-200 hover:bg-red-100 disabled:cursor-wait disabled:opacity-60 text-red-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5"
+              >
+                <Trash2 className={`w-3.5 h-3.5 ${limpandoEtapa ? 'animate-pulse' : ''}`} />
+                {limpandoEtapa ? 'Limpando etapa...' : `Limpar dados da Etapa ${etapaAtual}`}
               </button>
               <div className="bg-slate-900 text-white px-3.5 py-2 rounded-lg text-xs font-semibold">
                 Total Etapa {etapaAtual} ({itensFiltrados.length} itens): {formatBRL(totalEtapa)}

@@ -4,7 +4,7 @@ Aplicação React/Vite que unifica Planejamento e Execução em um único sistem
 
 ## O que está implementado
 
-- Planejamento das etapas 1 a 5, cada uma com cadastro, edição, busca geral, filtros por coluna e importação/exportação CSV. As colunas da tabela podem ser ocultadas; itens e acompanhamento de processos são armazenados separadamente. EMC/CTC pode ser sincronizado separadamente por etapa a partir da coluna BQ.
+- Planejamento das etapas 1 a 5, cada uma com cadastro, edição, busca geral, filtros por coluna e importação/exportação CSV. As colunas da tabela podem ser ocultadas; itens e acompanhamento de processos são armazenados separadamente. EMC/CTC pode ser sincronizado separadamente por etapa a partir da coluna BQ, e os dados importados podem ser limpos por etapa e ano.
 - Dados isolados por ano. O cronograma pode ser copiado para o ano seguinte e todas as suas datas, atividades, responsáveis e duração podem ser atualizadas.
 - Fontes Google Sheets independentes e configuráveis para cada etapa do Planejamento, além da fonte de Execução. Cada etapa aceita seu próprio link, gid ou nome da aba e intervalo A1.
 - Saldo anual, atas vigentes e pedidos/empenhos com recálculo de saldo no banco.
@@ -89,7 +89,7 @@ O endereço deste repositório é `https://teobalconi.github.io/compras-emc-ufsc
 
 1. Em **Equipe, Grupos & E-mails > Fontes das planilhas**, configure separadamente o link e o `gid` (ou nome da aba) de cada etapa. A planilha de exemplo usa `A5:P` para os itens e `BQ5:BQ` para EMC/CTC; ambos os intervalos vêm como padrão nas cinco etapas e podem ser alterados. O importador trata a linha 5 como cabeçalho.
 2. Configure também a fonte de Execução. Use o nome `Saldo Anual` para a aba de saldo; a primeira aba do arquivo de Execução contém a lista de equipe, não o saldo. Para importar o acompanhamento de processos, configure a fonte da etapa para a aba correspondente e o intervalo com as colunas `Processo`, `Pesquisa de Preço`, `Grupo` e `SD`.
-3. Antes de importar, selecione o ano e a etapa de destino. Use **Importar planilha da Etapa [n]** ou **Importar EMC/CTC da Etapa [n]**; itens são acrescentados, enquanto processos com a mesma chave são atualizados. O botão EMC/CTC sincroniza os itens existentes usando as mesmas linhas da planilha; valores vazios na coluna configurada são definidos como zero. A pesquisa geral continua disponível, e cada coluna da tabela também tem seu próprio filtro. Use **Mostrar/ocultar colunas** para personalizar a tabela.
+3. Antes de importar, selecione o ano e a etapa de destino. Use **Importar planilha da Etapa [n]** ou **Importar EMC/CTC da Etapa [n]**; itens são acrescentados, enquanto processos com a mesma chave são atualizados. O botão EMC/CTC sincroniza os itens existentes usando as mesmas linhas da planilha; valores vazios na coluna configurada são definidos como zero. **Limpar dados da Etapa [n]** apaga somente itens e processos já importados no app para a etapa e o ano selecionados; exige confirmação e não altera a planilha Google. A pesquisa geral continua disponível, e cada coluna da tabela também tem seu próprio filtro. Use **Mostrar/ocultar colunas** para personalizar a tabela.
 4. Importe os dados para cada uma das cinco etapas escolhendo a etapa de destino. As etapas 2, 4 e 5 usam os mesmos campos; os grupos são carregados pelo `seed.sql`.
 5. Na aba **Cronograma Anual & Agenda**, use **Criar cronograma de [ano seguinte]**, revise as datas copiadas e ajuste duração, atividade e responsáveis. O seletor de ano no cabeçalho alterna os registros do ciclo.
 
