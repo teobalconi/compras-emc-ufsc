@@ -24,8 +24,9 @@ export function parseGoogleSheetReference(reference) {
   };
 }
 
-export function parseGoogleSheetCsv(csv, range = '') {
-  const parsed = Papa.parse(csv, { header: false, skipEmptyLines: true });
+export function parseGoogleSheetCsv(csv, range = '', options = {}) {
+  const { includeRowNumbers = false, includeEmptyRows = false } = options;
+  const parsed = Papa.parse(csv, { header: false, skipEmptyLines: false });
   if (parsed.errors.length) {
     throw new Error(`Não foi possível ler o CSV: ${parsed.errors[0].message}`);
   }
@@ -65,10 +66,12 @@ export function parseGoogleSheetCsv(csv, range = '') {
   }
 
   return selectedRows
-    .filter((row) => row.some((value) => String(value || '').trim()))
-    .map((row) =>
-      Object.fromEntries(headers.map((header, index) => [header, row[index] ?? '']))
-    );
+    .map((row, index) => {
+      const values = Object.fromEntries(headers.map((header, columnIndex) => [header, row[columnIndex] ?? '']));
+      if (includeRowNumbers) values.__source_row = startRow + index + 1;
+      return values;
+    })
+    .filter((row) => includeEmptyRows || headers.some((header) => String(row[header] || '').trim()));
 }
 
 export async function fetchGoogleSheetCsv(supabase, { spreadsheetId, gid }) {

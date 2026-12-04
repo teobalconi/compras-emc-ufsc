@@ -59,6 +59,29 @@ const COLUNAS_PLANEJAMENTO = [
   { key: 'sd', label: 'SD' },
 ];
 
+function chaveItem(item) {
+  return JSON.stringify(
+    [item.num_item, item.codigo_item, item.processo, item.descricao_resumida].map((valor) =>
+      String(valor ?? '').trim().toLocaleLowerCase('pt-BR')
+    )
+  );
+}
+
+function parseValorEmcCtc(valor) {
+  const texto = String(valor ?? '').trim();
+  if (!texto) return 0;
+  const normalizado = texto.replace(/[R$\s]/g, '');
+  const numero = Number(
+    normalizado.includes(',')
+      ? normalizado.replace(/\./g, '').replace(',', '.')
+      : normalizado
+  );
+  if (!Number.isFinite(numero)) {
+    throw new Error(`O valor "${texto}" na coluna EMC/CTC não é numérico.`);
+  }
+  return numero;
+}
+
 export default function PlanejamentoModule({ ano, onYearCreated }) {
   const [aba, setAba] = useState('etapa-1'); // 'etapa-1'..'etapa-5' | 'cronograma'
   const [itens, setItens] = useState([]);
@@ -71,6 +94,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   const [filtrosColunas, setFiltrosColunas] = useState({});
   const [colunasOcultas, setColunasOcultas] = useState([]);
   const [mostrarColunas, setMostrarColunas] = useState(false);
+  const [importandoEmcCtc, setImportandoEmcCtc] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState('');
 
@@ -268,8 +292,8 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
     carregarDados();
   }
 
-  function mapearItensImportados(csv, intervalo = '') {
-    const linhas = parseGoogleSheetCsv(csv, intervalo);
+  function mapearItensImportados(csv, intervalo = '', incluirLinhaOrigem = false) {
+    const linhas = parseGoogleSheetCsv(csv, intervalo, { includeRowNumbers: incluirLinhaOrigem });
     if (linhas.some((r) => 'Pesquisa de Preço' in r || 'Grupo' in r)) {
       return {
         tipo: 'processos',
@@ -282,6 +306,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
             pesquisa_preco: r['Pesquisa de Preço'] || r.pesquisa_preco || '',
             grupo: r['Grupo'] || r.grupo || '',
             sd: r.SD || r.sd || '',
+            ...(incluirLinhaOrigem ? { __source_row: r.__source_row } : {}),
           })),
       };
     }
@@ -310,6 +335,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
           valor_unitario: parseNumeroBR(r['Valor unitário'] || r['valor_unitario']),
           emc_ctc: parseNumeroBR(r['EMC/CTC'] || r['emc_ctc']),
           sd: r['SD'] || r['sd'] || '',
+          ...(incluirLinhaOrigem ? { __source_row: r.__source_row } : {}),
         })),
     };
   }
@@ -394,6 +420,141 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
       await importarRegistros(mapearItensImportados(csv, fonte.intervalo), 'planilha');
     } catch (error) {
       setFeedback(`❌ ${error.message}`);
+    }
+  }
+
+  async function importarEmcCtcFonte() {
+    if (!etapaAtual || importandoEmcCtc) return;
+    setImportandoEmcCtc(true);
+    setFeedback(`Lendo os dados EMC/CTC da Etapa ${etapaAtual}...`);
+
+    try {
+      const { data: fonte, error: erroFonte } = await supabase
+        .from('fontes_planilha')
+        .select('spreadsheet_id, gid, intervalo, intervalo_emc_ctc')
+        .eq('source_key', `planejamento_etapa_${etapaAtual}`)
+        .maybeSingle();
+      if (erroFonte) throw new Error(`Erro ao carregar a fonte da etapa: ${erroFonte.message}`);
+      if (!fonte?.spreadsheet_id || !fonte?.gid || !fonte?.intervalo || !fonte?.intervalo_emc_ctc) {
+        throw new Error(`Configure os dois intervalos da planilha da Etapa ${etapaAtual} em Equipe, Grupos & E-mails.`);
+      }
+
+      const csv = await fetchGoogleSheetCsv(supabase, {
+        spreadsheetId: fonte.spreadsheet_id,
+        gid: fonte.gid,
+      });
+      const itensDaPlanilha = mapearItensImportados(csv, fonte.intervalo, true);
+      if (itensDaPlanilha.tipo !== 'itens' || !itensDaPlanilha.registros.length) {
+        throw new Error('O intervalo principal não contém itens para associar aos valores EMC/CTC.');
+      }
+
+      const linhasEmcCtc = parseGoogleSheetCsv(csv, fonte.intervalo_emc_ctc, {
+        includeRowNumbers: true,
+        includeEmptyRows: true,
+      });
+      const cabecalhoEmcCtc = Object.keys(linhasEmcCtc[0] || {}).find((chave) => chave !== '__source_row');
+      if (cabecalhoEmcCtc?.trim().toLocaleLowerCase('pt-BR') !== 'emc/ctc') {
+        throw new Error('O intervalo EMC/CTC precisa começar na célula do cabeçalho, por exemplo BQ5:BQ.');
+      }
+      const emcCtcPorLinha = new Map(
+        linhasEmcCtc.map((linha) => [linha.__source_row, linha[cabecalhoEmcCtc]])
+      );
+
+      const { data: itensExistentes, error: erroItens } = await supabase
+        .from('planejamento_itens')
+        .select('id, num_item, codigo_item, processo, descricao_resumida, emc_ctc')
+        .eq('ano', ano)
+        .eq('etapa', etapaAtual);
+      if (erroItens) throw new Error(`Erro ao carregar os itens da etapa: ${erroItens.message}`);
+
+      const itensPorChave = new Map();
+      const itensPorNumero = new Map();
+      (itensExistentes || []).forEach((item) => {
+        const chave = chaveItem(item);
+        itensPorChave.set(chave, [...(itensPorChave.get(chave) || []), item]);
+        const numero = String(item.num_item ?? '').trim().toLocaleLowerCase('pt-BR');
+        itensPorNumero.set(numero, [...(itensPorNumero.get(numero) || []), item]);
+      });
+
+      const atualizacoes = [];
+      const linhasSemCorrespondencia = [];
+      const idsUsados = new Set();
+      for (const itemPlanilha of itensDaPlanilha.registros) {
+        if (!emcCtcPorLinha.has(itemPlanilha.__source_row)) {
+          linhasSemCorrespondencia.push(itemPlanilha.__source_row);
+          continue;
+        }
+        const correspondenciasExatas = itensPorChave.get(chaveItem(itemPlanilha)) || [];
+        const numero = String(itemPlanilha.num_item ?? '').trim().toLocaleLowerCase('pt-BR');
+        const candidatos =
+          correspondenciasExatas.length || !numero
+            ? correspondenciasExatas
+            : itensPorNumero.get(numero) || [];
+        if (candidatos.length !== 1 || idsUsados.has(candidatos[0]?.id)) {
+          linhasSemCorrespondencia.push(itemPlanilha.__source_row);
+          continue;
+        }
+        const itemExistente = candidatos[0];
+        idsUsados.add(itemExistente.id);
+        const valor = parseValorEmcCtc(emcCtcPorLinha.get(itemPlanilha.__source_row));
+        if (Number(itemExistente.emc_ctc || 0) !== valor) {
+          atualizacoes.push({ id: itemExistente.id, valor });
+        }
+      }
+
+      if (linhasSemCorrespondencia.length) {
+        const amostra = linhasSemCorrespondencia.slice(0, 5).join(', ');
+        setFeedback(
+          `❌ Não foi possível associar ${linhasSemCorrespondencia.length} linha(s) da planilha aos itens da Etapa ${etapaAtual}. Verifique se os itens já foram importados e se os intervalos cobrem as mesmas linhas. Linhas: ${amostra}.`
+        );
+        return;
+      }
+
+      if (
+        !window.confirm(
+          `Sincronizar os valores EMC/CTC de ${itensDaPlanilha.registros.length} itens para a Etapa ${etapaAtual} de ${ano}? Células vazias na coluna BQ serão definidas como 0.`
+        )
+      ) {
+        setFeedback('Importação EMC/CTC cancelada.');
+        return;
+      }
+
+      let totalAtualizado = 0;
+      for (let inicio = 0; inicio < atualizacoes.length; inicio += 20) {
+        const lote = atualizacoes.slice(inicio, inicio + 20);
+        const resultados = await Promise.all(
+          lote.map(({ id, valor }) =>
+            supabase
+              .from('planejamento_itens')
+              .update({ emc_ctc: valor })
+              .eq('id', id)
+              .eq('ano', ano)
+              .eq('etapa', etapaAtual)
+              .select('id')
+          )
+        );
+        totalAtualizado += resultados.filter(
+          (resultado) => !resultado.error && resultado.data?.length === 1
+        ).length;
+        const falha = resultados.find((resultado) => resultado.error || resultado.data?.length !== 1);
+        if (falha) {
+          setFeedback(
+            `❌ Falha ao atualizar EMC/CTC após ${totalAtualizado} item(ns). ${falha.error?.message || 'Um item não foi atualizado.'}`
+          );
+          return;
+        }
+      }
+
+      setFeedback(
+        totalAtualizado
+          ? `✅ EMC/CTC atualizado em ${totalAtualizado} item(ns) da Etapa ${etapaAtual} (${ano}).`
+          : `✅ Os valores EMC/CTC da Etapa ${etapaAtual} já estavam atualizados.`
+      );
+      carregarDados();
+    } catch (error) {
+      setFeedback(`❌ ${error.message}`);
+    } finally {
+      setImportandoEmcCtc(false);
     }
   }
 
@@ -693,6 +854,14 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Importar planilha da Etapa {etapaAtual}
+              </button>
+              <button
+                onClick={importarEmcCtcFonte}
+                disabled={importandoEmcCtc}
+                className="bg-white border border-slate-300 hover:bg-slate-100 disabled:cursor-wait disabled:opacity-60 text-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${importandoEmcCtc ? 'animate-spin' : ''}`} />
+                {importandoEmcCtc ? 'Importando EMC/CTC...' : `Importar EMC/CTC da Etapa ${etapaAtual}`}
               </button>
               <button
                 onClick={exportarCSV}

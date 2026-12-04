@@ -33,6 +33,7 @@ create table if not exists fontes_planilha (
   spreadsheet_id text not null,
   gid text not null default '',
   intervalo text not null default '',
+  intervalo_emc_ctc text not null default 'BQ5:BQ',
   updated_at timestamptz not null default now()
 );
 alter table fontes_planilha enable row level security;

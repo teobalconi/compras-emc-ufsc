@@ -4,7 +4,7 @@ Aplicação React/Vite que unifica Planejamento e Execução em um único sistem
 
 ## O que está implementado
 
-- Planejamento das etapas 1 a 5, cada uma com cadastro, edição, busca geral, filtros por coluna e importação/exportação CSV. As colunas da tabela podem ser ocultadas; itens e acompanhamento de processos são armazenados separadamente.
+- Planejamento das etapas 1 a 5, cada uma com cadastro, edição, busca geral, filtros por coluna e importação/exportação CSV. As colunas da tabela podem ser ocultadas; itens e acompanhamento de processos são armazenados separadamente. EMC/CTC pode ser sincronizado separadamente por etapa a partir da coluna BQ.
 - Dados isolados por ano. O cronograma pode ser copiado para o ano seguinte e todas as suas datas, atividades, responsáveis e duração podem ser atualizadas.
 - Fontes Google Sheets independentes e configuráveis para cada etapa do Planejamento, além da fonte de Execução. Cada etapa aceita seu próprio link, gid ou nome da aba e intervalo A1.
 - Saldo anual, atas vigentes e pedidos/empenhos com recálculo de saldo no banco.
@@ -19,7 +19,7 @@ Aplicação React/Vite que unifica Planejamento e Execução em um único sistem
 
 1. Crie um projeto no [Supabase](https://supabase.com).
 2. Em um banco novo, execute `supabase/schema.sql` e depois `supabase/seed.sql` no **SQL Editor**.
-3. Para atualizar um banco já existente, faça backup e execute as migrações em `supabase/migrations/` na ordem dos nomes. A migração `20261130_annual_sources_access.sql` cria os campos anuais e aplica a lista autorizada; `20261204_per_stage_planning_sources.sql` habilita uma fonte por etapa e cria os cinco registros padrão. Se a primeira migração já foi aplicada, execute somente a segunda.
+3. Para atualizar um banco já existente, faça backup e execute as migrações em `supabase/migrations/` na ordem dos nomes. `20261130_annual_sources_access.sql` cria os campos anuais e aplica a lista autorizada; `20261204_per_stage_planning_sources.sql` habilita uma fonte por etapa; `20261205_emc_ctc_interval.sql` adiciona o intervalo da coluna EMC/CTC. Se as migrações anteriores já foram aplicadas, execute somente a nova.
 4. Em **Authentication > Providers**, habilite o provedor de e-mail.
 5. Em **Authentication > URL Configuration**, configure:
    - Site URL: `https://teobalconi.github.io/compras-emc-ufsc/`
@@ -87,9 +87,9 @@ O endereço deste repositório é `https://teobalconi.github.io/compras-emc-ufsc
 
 ### 5. Configure as fontes e carregue os dados das planilhas
 
-1. Em **Equipe, Grupos & E-mails > Fontes das planilhas**, configure separadamente o link e o `gid` (ou nome da aba) de cada etapa. A planilha de exemplo usa o intervalo `A5:P`; esse intervalo vem como padrão nas cinco etapas e pode ser alterado. O importador trata a linha 5 como cabeçalho.
+1. Em **Equipe, Grupos & E-mails > Fontes das planilhas**, configure separadamente o link e o `gid` (ou nome da aba) de cada etapa. A planilha de exemplo usa `A5:P` para os itens e `BQ5:BQ` para EMC/CTC; ambos os intervalos vêm como padrão nas cinco etapas e podem ser alterados. O importador trata a linha 5 como cabeçalho.
 2. Configure também a fonte de Execução. Use o nome `Saldo Anual` para a aba de saldo; a primeira aba do arquivo de Execução contém a lista de equipe, não o saldo. Para importar o acompanhamento de processos, configure a fonte da etapa para a aba correspondente e o intervalo com as colunas `Processo`, `Pesquisa de Preço`, `Grupo` e `SD`.
-3. Antes de importar, selecione o ano e a etapa de destino. Use **Importar planilha da Etapa [n]** ou **Importar CSV**; itens são acrescentados, enquanto processos com a mesma chave são atualizados. A pesquisa geral continua disponível, e cada coluna da tabela também tem seu próprio filtro. Use **Mostrar/ocultar colunas** para personalizar a tabela.
+3. Antes de importar, selecione o ano e a etapa de destino. Use **Importar planilha da Etapa [n]** ou **Importar EMC/CTC da Etapa [n]**; itens são acrescentados, enquanto processos com a mesma chave são atualizados. O botão EMC/CTC sincroniza os itens existentes usando as mesmas linhas da planilha; valores vazios na coluna configurada são definidos como zero. A pesquisa geral continua disponível, e cada coluna da tabela também tem seu próprio filtro. Use **Mostrar/ocultar colunas** para personalizar a tabela.
 4. Importe os dados para cada uma das cinco etapas escolhendo a etapa de destino. As etapas 2, 4 e 5 usam os mesmos campos; os grupos são carregados pelo `seed.sql`.
 5. Na aba **Cronograma Anual & Agenda**, use **Criar cronograma de [ano seguinte]**, revise as datas copiadas e ajuste duração, atividade e responsáveis. O seletor de ano no cabeçalho alterna os registros do ciclo.
 
