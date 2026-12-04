@@ -1,9 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Papa from 'papaparse';
 import { supabase, dispararAutomacaoGitHub } from '../lib/supabase';
 import { parseNumeroBR, formatBRL } from '../lib/utils';
 import { fetchGoogleSheetCsv, parseGoogleSheetCsv } from '../lib/googleSheets';
-import { Calendar, Trash2, Upload, Plus, Search, RefreshCw, Download, Pencil, X, Columns3 } from 'lucide-react';
+import {
+  Calendar,
+  Trash2,
+  Upload,
+  Plus,
+  Search,
+  RefreshCw,
+  Download,
+  Pencil,
+  X,
+  Columns3,
+  ChevronDown,
+} from 'lucide-react';
 
 const CAMPOS_INICIAIS = {
   num_item: '',
@@ -88,6 +100,14 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   const [processos, setProcessos] = useState([]);
   const [grupos, setGrupos] = useState([]);
   const [cronograma, setCronograma] = useState([]);
+  const [secoesAbertas, setSecoesAbertas] = useState({
+    grupos: true,
+    formulario: true,
+    itens: true,
+    processos: true,
+  });
+  const [grupoEditandoId, setGrupoEditandoId] = useState(null);
+  const [rascunhoGrupo, setRascunhoGrupo] = useState({ grupo: '', descricao: '' });
   const [novoItem, setNovoItem] = useState(CAMPOS_INICIAIS);
   const [editandoId, setEditandoId] = useState(null);
   const [filtroTexto, setFiltroTexto] = useState('');
@@ -98,11 +118,16 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   const [limpandoEtapa, setLimpandoEtapa] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const barraSuperiorRef = useRef(null);
+  const tabelaScrollRef = useRef(null);
+  const tabelaItensRef = useRef(null);
+  const [larguraTabelaItens, setLarguraTabelaItens] = useState(0);
 
   const etapaAtual = aba.startsWith('etapa-') ? Number(aba.split('-')[1]) : null;
 
   useEffect(() => {
     setEditandoId(null);
+    setGrupoEditandoId(null);
     setNovoItem(CAMPOS_INICIAIS);
     setFiltroTexto('');
     setFiltrosColunas({});
@@ -242,6 +267,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   function iniciarEdicao(item) {
+    setSecoesAbertas((atuais) => ({ ...atuais, formulario: true }));
     setEditandoId(item.id);
     setNovoItem({
       num_item: item.num_item ?? '',
@@ -267,6 +293,57 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   function cancelarEdicao() {
     setEditandoId(null);
     setNovoItem(CAMPOS_INICIAIS);
+  }
+
+  function alternarSecao(secao) {
+    setSecoesAbertas((atuais) => ({ ...atuais, [secao]: !atuais[secao] }));
+  }
+
+  function iniciarEdicaoGrupo(grupo) {
+    setGrupoEditandoId(grupo.id);
+    setRascunhoGrupo({ grupo: grupo.grupo, descricao: grupo.descricao || '' });
+    setSecoesAbertas((atuais) => ({ ...atuais, grupos: true }));
+  }
+
+  function cancelarEdicaoGrupo() {
+    setGrupoEditandoId(null);
+    setRascunhoGrupo({ grupo: '', descricao: '' });
+  }
+
+  async function salvarGrupoEtapa(e) {
+    e.preventDefault();
+    const codigo = rascunhoGrupo.grupo.trim();
+    if (!codigo) {
+      setFeedback('❌ Informe o código do grupo.');
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('grupos_etapa')
+      .update({ grupo: codigo, descricao: rascunhoGrupo.descricao.trim() })
+      .eq('id', grupoEditandoId)
+      .eq('etapa', etapaAtual)
+      .select('id')
+      .maybeSingle();
+    if (error) {
+      setFeedback(`❌ Erro ao atualizar grupo: ${error.message}`);
+      return;
+    }
+    if (!data) {
+      setFeedback('❌ O grupo não foi encontrado ou não pode ser atualizado nesta etapa.');
+      return;
+    }
+
+    cancelarEdicaoGrupo();
+    setFeedback(`✅ Grupo atualizado na Etapa ${etapaAtual}.`);
+    await carregarDados();
+  }
+
+  function sincronizarRolagem(evento, destinoRef) {
+    const destino = destinoRef.current;
+    if (destino && destino.scrollLeft !== evento.currentTarget.scrollLeft) {
+      destino.scrollLeft = evento.currentTarget.scrollLeft;
+    }
   }
 
   async function excluirItem(id) {
@@ -712,6 +789,27 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
 
   const totalEtapa = itensFiltrados.reduce((acc, i) => acc + Number(i.valor_total || 0), 0);
 
+  useEffect(() => {
+    const tabela = tabelaItensRef.current;
+    if (!etapaAtual || !secoesAbertas.itens || !tabela) {
+      setLarguraTabelaItens(0);
+      return undefined;
+    }
+
+    const medirTabela = () => {
+      const largura = tabela.scrollWidth;
+      setLarguraTabelaItens((atual) => (atual === largura ? atual : largura));
+    };
+    medirTabela();
+    const observador = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(medirTabela) : null;
+    observador?.observe(tabela);
+    window.addEventListener('resize', medirTabela);
+    return () => {
+      observador?.disconnect();
+      window.removeEventListener('resize', medirTabela);
+    };
+  }, [etapaAtual, secoesAbertas.itens, colunasVisiveis.length, itensFiltrados.length]);
+
   return (
     <div className="space-y-5">
       {/* Navegação interna das 5 Etapas + Cronograma */}
@@ -757,18 +855,108 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
         <>
           {/* Grupos habilitados na Etapa */}
           <div className="bg-blue-50/80 border border-blue-200 rounded-xl p-3.5 text-xs text-blue-950">
-            <strong className="uppercase tracking-wide">Grupos habilitados na Etapa {etapaAtual}:</strong>{' '}
-            {grupos.length
-              ? grupos.map((g) => `${g.grupo}${g.descricao ? ` (${g.descricao})` : ''}`).join(' • ')
-              : 'Nenhum grupo cadastrado para esta etapa.'}
+            <button
+              type="button"
+              onClick={() => alternarSecao('grupos')}
+              aria-expanded={secoesAbertas.grupos}
+              className="flex w-full items-center justify-between gap-3 text-left"
+            >
+              <strong className="uppercase tracking-wide">Grupos habilitados na Etapa {etapaAtual}</strong>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 transition-transform ${secoesAbertas.grupos ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {secoesAbertas.grupos && (
+              <div className="mt-3 space-y-2">
+                {grupos.length ? (
+                  grupos.map((grupo) => (
+                    <div
+                      key={grupo.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200/80 bg-white/70 px-3 py-2"
+                    >
+                      {grupoEditandoId === grupo.id ? (
+                        <form
+                          onSubmit={salvarGrupoEtapa}
+                          className="flex w-full flex-wrap items-center gap-2"
+                        >
+                          <input
+                            aria-label="Código do grupo"
+                            value={rascunhoGrupo.grupo}
+                            onChange={(e) =>
+                              setRascunhoGrupo((atual) => ({ ...atual, grupo: e.target.value }))
+                            }
+                            placeholder="Código"
+                            className="min-w-24 flex-1 rounded-lg border border-slate-300 px-2 py-1.5"
+                            required
+                          />
+                          <input
+                            aria-label="Descrição do grupo"
+                            value={rascunhoGrupo.descricao}
+                            onChange={(e) =>
+                              setRascunhoGrupo((atual) => ({ ...atual, descricao: e.target.value }))
+                            }
+                            placeholder="Descrição"
+                            className="min-w-40 flex-[2] rounded-lg border border-slate-300 px-2 py-1.5"
+                          />
+                          <button
+                            type="submit"
+                            className="rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white hover:bg-blue-800"
+                          >
+                            Salvar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelarEdicaoGrupo}
+                            className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            Cancelar
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <span>
+                            <strong>{grupo.grupo}</strong>
+                            {grupo.descricao ? ` (${grupo.descricao})` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => iniciarEdicaoGrupo(grupo)}
+                            title={`Editar grupo ${grupo.grupo}`}
+                            aria-label={`Editar grupo ${grupo.grupo}`}
+                            className="rounded p-1 text-blue-700 hover:bg-blue-100 hover:text-blue-900"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <p>Nenhum grupo cadastrado para esta etapa.</p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Formulário completo com todos os 18 campos padronizados */}
-          <form
-            onSubmit={salvarItem}
-            className={`bg-white p-4 rounded-xl border shadow-sm grid grid-cols-2 md:grid-cols-6 gap-3 text-xs ${
-              editandoId ? 'border-amber-400 ring-2 ring-amber-100' : 'border-slate-200'
-            }`}
+          <div>
+            <button
+              type="button"
+              onClick={() => alternarSecao('formulario')}
+              aria-expanded={secoesAbertas.formulario}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-sm font-semibold text-slate-800 shadow-sm hover:bg-slate-50"
+            >
+              <span>{editandoId ? 'Editar item manualmente' : 'Adicionar item manualmente'}</span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 transition-transform ${secoesAbertas.formulario ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {secoesAbertas.formulario && (
+              <form
+                onSubmit={salvarItem}
+                className={`mt-2 bg-white p-4 rounded-xl border shadow-sm grid grid-cols-2 md:grid-cols-6 gap-3 text-xs ${
+                  editandoId ? 'border-amber-400 ring-2 ring-amber-100' : 'border-slate-200'
+                }`}
           >
             {editandoId && (
               <div className="col-span-2 md:col-span-6 flex items-center justify-between bg-amber-50 border border-amber-200 text-amber-900 px-3 py-1.5 rounded-lg">
@@ -908,7 +1096,9 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
               {editandoId ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
               {editandoId ? 'Salvar Alterações' : `Adicionar Etapa ${etapaAtual}`}
             </button>
-          </form>
+              </form>
+            )}
+          </div>
 
           {/* Barra de busca, importação/exportação CSV e totalizador */}
           <div className="flex flex-wrap justify-between items-center gap-4">
@@ -1028,8 +1218,39 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
           )}
 
           {/* Tabela da Etapa com filtros e colunas configuráveis */}
-          <div className="overflow-x-auto bg-white border border-slate-200 rounded-xl shadow-sm">
-            <table className="min-w-full text-xs divide-y divide-slate-200">
+          <button
+            type="button"
+            onClick={() => alternarSecao('itens')}
+            aria-expanded={secoesAbertas.itens}
+            className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-sm font-semibold text-slate-800 shadow-sm hover:bg-slate-50"
+          >
+            <span>
+              Itens da Etapa {etapaAtual}
+              <span className="ml-2 text-xs font-normal text-slate-500">
+                ({itensFiltrados.length} de {itens.length} itens)
+              </span>
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 transition-transform ${secoesAbertas.itens ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {secoesAbertas.itens && (
+            <div className="space-y-1">
+              <div
+                ref={barraSuperiorRef}
+                onScroll={(evento) => sincronizarRolagem(evento, tabelaScrollRef)}
+                role="region"
+                aria-label="Rolagem horizontal no topo da tabela de itens"
+                className="h-5 overflow-x-auto overflow-y-hidden rounded-t-lg"
+              >
+                <div style={{ width: larguraTabelaItens, minWidth: '100%', height: 1 }} />
+              </div>
+              <div
+                ref={tabelaScrollRef}
+                onScroll={(evento) => sincronizarRolagem(evento, barraSuperiorRef)}
+                className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm"
+              >
+                <table ref={tabelaItensRef} className="min-w-full text-xs divide-y divide-slate-200">
               <thead className="bg-slate-800 text-white">
                 <tr>
                   {colunasVisiveis.map((coluna) => (
@@ -1105,18 +1326,31 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                   ))
                 )}
               </tbody>
-            </table>
-          </div>
-          <div className="overflow-x-auto bg-white border border-slate-200 rounded-xl shadow-sm">
-            <div className="p-3 border-b border-slate-200">
-              <h3 className="text-sm font-bold text-slate-900">
-                Acompanhamento de processos — Etapa {etapaAtual}
-              </h3>
-              <p className="mt-1 text-xs text-slate-600">
-                Importado das abas com as colunas Processo, Pesquisa de Preço, Grupo e SD.
-              </p>
+                </table>
+              </div>
             </div>
-            <table className="min-w-full text-xs divide-y divide-slate-200">
+          )}
+          <div className="overflow-x-auto bg-white border border-slate-200 rounded-xl shadow-sm">
+            <button
+              type="button"
+              onClick={() => alternarSecao('processos')}
+              aria-expanded={secoesAbertas.processos}
+              className="flex w-full items-center justify-between gap-3 border-b border-slate-200 p-3 text-left hover:bg-slate-50"
+            >
+              <span>
+                <span className="block text-sm font-bold text-slate-900">
+                  Acompanhamento de processos — Etapa {etapaAtual}
+                </span>
+                <span className="mt-1 block text-xs font-normal text-slate-600">
+                  Importado das abas com as colunas Processo, Pesquisa de Preço, Grupo e SD.
+                </span>
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 transition-transform ${secoesAbertas.processos ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {secoesAbertas.processos && (
+              <table className="min-w-full text-xs divide-y divide-slate-200">
               <thead className="bg-slate-100 text-slate-700">
                 <tr>
                   <th className="p-2.5 text-left">Processo</th>
@@ -1153,7 +1387,8 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                   </tr>
                 )}
               </tbody>
-            </table>
+              </table>
+            )}
           </div>
         </>
       ) : (
