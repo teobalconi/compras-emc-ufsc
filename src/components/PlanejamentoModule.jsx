@@ -106,8 +106,8 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
     itens: true,
     processos: true,
   });
-  const [grupoEditandoId, setGrupoEditandoId] = useState(null);
-  const [rascunhoGrupo, setRascunhoGrupo] = useState({ grupo: '', descricao: '' });
+  const [editandoGrupos, setEditandoGrupos] = useState(false);
+  const [rascunhosGrupos, setRascunhosGrupos] = useState({});
   const [novoItem, setNovoItem] = useState(CAMPOS_INICIAIS);
   const [editandoId, setEditandoId] = useState(null);
   const [filtroTexto, setFiltroTexto] = useState('');
@@ -127,7 +127,8 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
 
   useEffect(() => {
     setEditandoId(null);
-    setGrupoEditandoId(null);
+    setEditandoGrupos(false);
+    setRascunhosGrupos({});
     setNovoItem(CAMPOS_INICIAIS);
     setFiltroTexto('');
     setFiltrosColunas({});
@@ -299,20 +300,49 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
     setSecoesAbertas((atuais) => ({ ...atuais, [secao]: !atuais[secao] }));
   }
 
-  function iniciarEdicaoGrupo(grupo) {
-    setGrupoEditandoId(grupo.id);
-    setRascunhoGrupo({ grupo: grupo.grupo, descricao: grupo.descricao || '' });
+  function iniciarEdicaoGrupos() {
+    setRascunhosGrupos(
+      grupos.reduce((rascunhos, grupo) => {
+        rascunhos[grupo.id] = { grupo: grupo.grupo, descricao: grupo.descricao || '' };
+        return rascunhos;
+      }, {})
+    );
+    setEditandoGrupos(true);
     setSecoesAbertas((atuais) => ({ ...atuais, grupos: true }));
   }
 
-  function cancelarEdicaoGrupo() {
-    setGrupoEditandoId(null);
-    setRascunhoGrupo({ grupo: '', descricao: '' });
+  function cancelarEdicaoGrupos() {
+    setEditandoGrupos(false);
+    setRascunhosGrupos({});
   }
 
-  async function salvarGrupoEtapa(e) {
+  function cancelarEdicaoGrupo(grupo) {
+    setRascunhosGrupos((atuais) => ({
+      ...atuais,
+      [grupo.id]: { grupo: grupo.grupo, descricao: grupo.descricao || '' },
+    }));
+  }
+
+  function atualizarRascunhoGrupo(grupo, campo, valor) {
+    setRascunhosGrupos((atuais) => {
+      const rascunhoAtual = atuais[grupo.id] || {
+        grupo: grupo.grupo,
+        descricao: grupo.descricao || '',
+      };
+      return {
+        ...atuais,
+        [grupo.id]: { ...rascunhoAtual, [campo]: valor },
+      };
+    });
+  }
+
+  async function salvarGrupoEtapa(e, grupo) {
     e.preventDefault();
-    const codigo = rascunhoGrupo.grupo.trim();
+    const rascunho = rascunhosGrupos[grupo.id] || {
+      grupo: grupo.grupo,
+      descricao: grupo.descricao || '',
+    };
+    const codigo = rascunho.grupo.trim();
     if (!codigo) {
       setFeedback('❌ Informe o código do grupo.');
       return;
@@ -320,8 +350,8 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
 
     const { data, error } = await supabase
       .from('grupos_etapa')
-      .update({ grupo: codigo, descricao: rascunhoGrupo.descricao.trim() })
-      .eq('id', grupoEditandoId)
+      .update({ grupo: codigo, descricao: rascunho.descricao.trim() })
+      .eq('id', grupo.id)
       .eq('etapa', etapaAtual)
       .select('id')
       .maybeSingle();
@@ -334,7 +364,6 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
       return;
     }
 
-    cancelarEdicaoGrupo();
     setFeedback(`✅ Grupo atualizado na Etapa ${etapaAtual}.`);
     await carregarDados();
   }
@@ -855,87 +884,103 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
         <>
           {/* Grupos habilitados na Etapa */}
           <div className="bg-blue-50/80 border border-blue-200 rounded-xl p-3.5 text-xs text-blue-950">
-            <button
-              type="button"
-              onClick={() => alternarSecao('grupos')}
-              aria-expanded={secoesAbertas.grupos}
-              className="flex w-full items-center justify-between gap-3 text-left"
-            >
-              <strong className="uppercase tracking-wide">Grupos habilitados na Etapa {etapaAtual}</strong>
-              <ChevronDown
-                className={`h-4 w-4 shrink-0 transition-transform ${secoesAbertas.grupos ? 'rotate-180' : ''}`}
-              />
-            </button>
-            {secoesAbertas.grupos && (
-              <div className="mt-3 space-y-2">
-                {grupos.length ? (
-                  grupos.map((grupo) => (
-                    <div
-                      key={grupo.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200/80 bg-white/70 px-3 py-2"
-                    >
-                      {grupoEditandoId === grupo.id ? (
-                        <form
-                          onSubmit={salvarGrupoEtapa}
-                          className="flex w-full flex-wrap items-center gap-2"
-                        >
-                          <input
-                            aria-label="Código do grupo"
-                            value={rascunhoGrupo.grupo}
-                            onChange={(e) =>
-                              setRascunhoGrupo((atual) => ({ ...atual, grupo: e.target.value }))
-                            }
-                            placeholder="Código"
-                            className="min-w-24 flex-1 rounded-lg border border-slate-300 px-2 py-1.5"
-                            required
-                          />
-                          <input
-                            aria-label="Descrição do grupo"
-                            value={rascunhoGrupo.descricao}
-                            onChange={(e) =>
-                              setRascunhoGrupo((atual) => ({ ...atual, descricao: e.target.value }))
-                            }
-                            placeholder="Descrição"
-                            className="min-w-40 flex-[2] rounded-lg border border-slate-300 px-2 py-1.5"
-                          />
-                          <button
-                            type="submit"
-                            className="rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white hover:bg-blue-800"
-                          >
-                            Salvar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={cancelarEdicaoGrupo}
-                            className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"
-                          >
-                            Cancelar
-                          </button>
-                        </form>
-                      ) : (
-                        <>
-                          <span>
-                            <strong>{grupo.grupo}</strong>
-                            {grupo.descricao ? ` (${grupo.descricao})` : ''}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => iniciarEdicaoGrupo(grupo)}
-                            title={`Editar grupo ${grupo.grupo}`}
-                            aria-label={`Editar grupo ${grupo.grupo}`}
-                            className="rounded p-1 text-blue-700 hover:bg-blue-100 hover:text-blue-900"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  ))
+            <div className="flex items-center justify-between gap-3">
+              <strong className="uppercase tracking-wide">
+                Grupos habilitados na Etapa {etapaAtual}:
+              </strong>
+              <div className="flex shrink-0 items-center gap-2">
+                {editandoGrupos ? (
+                  <button
+                    type="button"
+                    onClick={cancelarEdicaoGrupos}
+                    className="rounded px-2 py-1 font-semibold text-blue-800 hover:bg-blue-100"
+                  >
+                    Cancelar edição
+                  </button>
                 ) : (
-                  <p>Nenhum grupo cadastrado para esta etapa.</p>
+                  secoesAbertas.grupos &&
+                  grupos.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={iniciarEdicaoGrupos}
+                      title="Editar grupos habilitados"
+                      aria-label="Editar grupos habilitados"
+                      className="rounded p-1 text-blue-700 hover:bg-blue-100 hover:text-blue-900"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )
                 )}
+                <button
+                  type="button"
+                  onClick={() => alternarSecao('grupos')}
+                  aria-expanded={secoesAbertas.grupos}
+                  aria-label={
+                    secoesAbertas.grupos ? 'Recolher grupos habilitados' : 'Expandir grupos habilitados'
+                  }
+                  className="rounded p-1 hover:bg-blue-100"
+                >
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform ${secoesAbertas.grupos ? 'rotate-180' : ''}`}
+                  />
+                </button>
               </div>
-            )}
+            </div>
+            {secoesAbertas.grupos &&
+              (editandoGrupos ? (
+                <div className="mt-3 space-y-2">
+                  {grupos.map((grupo) => {
+                    const rascunho = rascunhosGrupos[grupo.id] || {
+                      grupo: grupo.grupo,
+                      descricao: grupo.descricao || '',
+                    };
+                    return (
+                      <form
+                        key={grupo.id}
+                        onSubmit={(evento) => salvarGrupoEtapa(evento, grupo)}
+                        className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-white/70 px-3 py-2"
+                      >
+                        <input
+                          aria-label={`Código do grupo ${grupo.grupo}`}
+                          value={rascunho.grupo}
+                          onChange={(e) => atualizarRascunhoGrupo(grupo, 'grupo', e.target.value)}
+                          placeholder="Código"
+                          className="min-w-24 flex-1 rounded-lg border border-slate-300 px-2 py-1.5"
+                          required
+                        />
+                        <input
+                          aria-label={`Descrição do grupo ${grupo.grupo}`}
+                          value={rascunho.descricao}
+                          onChange={(e) => atualizarRascunhoGrupo(grupo, 'descricao', e.target.value)}
+                          placeholder="Descrição"
+                          className="min-w-40 flex-[2] rounded-lg border border-slate-300 px-2 py-1.5"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white hover:bg-blue-800"
+                        >
+                          Salvar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => cancelarEdicaoGrupo(grupo)}
+                          className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          Restaurar
+                        </button>
+                      </form>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="mt-2">
+                  {grupos.length
+                    ? grupos
+                        .map((grupo) => `${grupo.grupo}${grupo.descricao ? ` (${grupo.descricao})` : ''}`)
+                        .join(' • ')
+                    : 'Nenhum grupo cadastrado para esta etapa.'}
+                </p>
+              ))}
           </div>
 
           {/* Formulário completo com todos os 18 campos padronizados */}
