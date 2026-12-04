@@ -12,6 +12,7 @@ dist-ssr/
 .env.local
 .env.production
 .env.functions
+/supabase/.temp/
 
 # Logs & OS files
 npm-debug.log*
