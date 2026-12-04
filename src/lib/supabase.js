@@ -17,13 +17,13 @@ export const supabase = isSupabaseConfigured
  * Dispara uma automacao por meio de uma Edge Function autenticada.
  * O token do GitHub fica somente nos secrets do Supabase, nunca no navegador.
  */
-export async function dispararAutomacaoGitHub(comando, modoTeste = false) {
+export async function dispararAutomacaoGitHub(comando, modoTeste = false, confirmarExclusaoAno = false) {
   if (!supabase) {
     throw new Error('Configure as variáveis do Supabase antes de acionar automações.');
   }
 
   const { error } = await supabase.functions.invoke('trigger-automation', {
-    body: { command: comando, test: modoTeste },
+    body: { command: comando, test: modoTeste, confirmDeleteYear: confirmarExclusaoAno },
   });
   if (error) {
     let message = error.message;

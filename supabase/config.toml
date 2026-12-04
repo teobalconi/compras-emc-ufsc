@@ -1,2 +1,5 @@
 [functions.trigger-automation]
 verify_jwt = true
+
+[functions.import-google-sheet]
+verify_jwt = true

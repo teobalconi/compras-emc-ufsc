@@ -101,7 +101,10 @@ async function resumoMensalCronograma(modoTeste = false) {
       },
     ];
   } else {
-    const data = await getRows(supabase.from('cronograma_anual').select('*'), 'cronograma anual');
+    const data = await getRows(
+      supabase.from('cronograma_anual').select('*').eq('ano', hoje.getUTCFullYear()),
+      'cronograma anual'
+    );
     atividades = data
       .map((item) => ({
         ...item,
@@ -186,7 +189,10 @@ async function alertaInicioAtividade(modoTeste = false) {
       },
     ];
   } else {
-    const data = await getRows(supabase.from('cronograma_anual').select('*'), 'cronograma anual');
+    const data = await getRows(
+      supabase.from('cronograma_anual').select('*').eq('ano', hoje.getUTCFullYear()),
+      'cronograma anual'
+    );
     atividades = data
       .map((item) => ({
         ...item,
@@ -261,7 +267,10 @@ async function alertaFimAtividade(modoTeste = false) {
       },
     ];
   } else {
-    const data = await getRows(supabase.from('cronograma_anual').select('*'), 'cronograma anual');
+    const data = await getRows(
+      supabase.from('cronograma_anual').select('*').eq('ano', hoje.getUTCFullYear()),
+      'cronograma anual'
+    );
     atividades = data
       .map((item) => ({
         ...item,
@@ -353,7 +362,7 @@ async function resumoMensalPregoes(modoTeste = false) {
     );
     itens = data
       .map((row) => ({
-        descricao: `${row.edital_oficio} - ${row.descricao}`,
+        descricao: `${row.edital_oficio} | Item ${row.item} - ${row.descricao}`,
         dataVencimento: parseDateUTC(row.fim_vigencia),
         saldo: Number(row.saldo_setor),
       }))
@@ -430,7 +439,7 @@ async function alerta30Dias(modoTeste = false) {
     );
     itens = data
       .map((row) => ({
-        descricao: `${row.edital_oficio} - ${row.descricao}`,
+        descricao: `${row.edital_oficio} | Item ${row.item} - ${row.descricao}`,
         dataVencimento: parseDateUTC(row.fim_vigencia),
         saldo: Number(row.saldo_setor),
       }))
@@ -501,7 +510,7 @@ function getCalendarClient() {
 async function sincronizarGoogleAgenda() {
   const calendar = getCalendarClient();
   const atividades = await getRows(
-    supabase.from('cronograma_anual').select('*'),
+    supabase.from('cronograma_anual').select('*').eq('ano', getHojeBRT().getUTCFullYear()),
     'cronograma anual'
   );
 
@@ -545,23 +554,36 @@ async function apagarEventosAgenda(apenasCronograma = true) {
   const anoAtual = getHojeBRT().getUTCFullYear();
   const timeMin = apenasCronograma ? '2020-01-01T00:00:00Z' : `${anoAtual}-01-01T00:00:00Z`;
   const timeMax = apenasCronograma ? '2028-12-31T23:59:59Z' : `${anoAtual}-12-31T23:59:59Z`;
+  const eventos = [];
+  let pageToken;
 
-  const res = await calendar.events.list({
-    calendarId: CALENDAR_ID,
-    timeMin,
-    timeMax,
-    maxResults: 2500,
-    singleEvents: true,
-  });
+  do {
+    const res = await calendar.events.list({
+      calendarId: CALENDAR_ID,
+      timeMin,
+      timeMax,
+      maxResults: 2500,
+      singleEvents: true,
+      ...(pageToken ? { pageToken } : {}),
+    });
+    eventos.push(...(res.data.items || []));
+    pageToken = res.data.nextPageToken;
+  } while (pageToken);
 
-  let removidos = 0;
-  for (const ev of res.data.items || []) {
-    if (!apenasCronograma || (ev.summary && ev.summary.includes('CRONOGRAMA'))) {
-      await calendar.events.delete({ calendarId: CALENDAR_ID, eventId: ev.id });
-      removidos++;
-    }
+  const selecionados = apenasCronograma
+    ? eventos.filter((ev) => ev.summary?.includes('CRONOGRAMA'))
+    : eventos;
+
+  if (apenasCronograma) {
+    selecionados.forEach((ev) => console.log(`Marcado para deleção (simulação): ${ev.summary}`));
+    console.log(`Simulação concluída: ${selecionados.length} evento(s) "CRONOGRAMA" encontrados. Nada foi apagado.`);
+    return;
   }
-  console.log(`🗑️ Eventos removidos da agenda: ${removidos}`);
+
+  for (const ev of selecionados) {
+    await calendar.events.delete({ calendarId: CALENDAR_ID, eventId: ev.id });
+  }
+  console.log(`🗑️ Eventos removidos da agenda: ${selecionados.length}`);
 }
 
 // ============================================================================
@@ -597,7 +619,7 @@ switch (comando) {
     await apagarEventosAgenda(false);
     break;
   case 'rotina-diaria':
-  case 'rotina-diaria': {
+  {
     const hoje = getHojeBRT();
     await alertaInicioAtividade(false);
     await alertaFimAtividade(false);

@@ -1,3 +1,4 @@
+// deno-lint-ignore no-import-prefix -- Supabase Edge Functions resolve npm: specifiers.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const corsHeaders = {
@@ -77,7 +78,7 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: 'Usuário sem autorização para acionar automações.' }, 403);
   }
 
-  let input: { command?: unknown; test?: unknown };
+  let input: { command?: unknown; test?: unknown; confirmDeleteYear?: unknown };
   try {
     input = await request.json();
   } catch {
@@ -89,6 +90,13 @@ Deno.serve(async (request) => {
   }
   if (input.test !== undefined && typeof input.test !== 'boolean') {
     return jsonResponse({ error: 'O campo test deve ser booleano.' }, 400);
+  }
+  if (input.confirmDeleteYear !== undefined && typeof input.confirmDeleteYear !== 'boolean') {
+    return jsonResponse({ error: 'O campo confirmDeleteYear deve ser booleano.' }, 400);
+  }
+  const isDeleteYearCommand = input.command === 'agenda-limpar-ano';
+  if (isDeleteYearCommand !== (input.confirmDeleteYear === true)) {
+    return jsonResponse({ error: 'A exclusão da agenda exige confirmação explícita.' }, 400);
   }
 
   const githubUrl = `https://api.github.com/repos/${match[1]}/${match[2]}/actions/workflows/automacoes.yml/dispatches`;
@@ -105,6 +113,7 @@ Deno.serve(async (request) => {
       inputs: {
         comando: input.command,
         modo_teste: String(input.test === true),
+        confirmar_exclusao_ano: isDeleteYearCommand ? 'APAGAR' : 'NAO',
       },
     }),
   });

@@ -5,6 +5,12 @@ import ExecucaoModule from './components/ExecucaoModule';
 import ConfigAutomacoes from './components/ConfigAutomacoes';
 import { ClipboardList, PackageCheck, Settings, LogOut, ShieldCheck, AlertTriangle } from 'lucide-react';
 
+const EMAILS_AUTORIZADOS = new Set([
+  'teo.balconi@ufsc.br',
+  'chefia.emc@contato.ufsc.br',
+  'compras.emc@contato.ufsc.br',
+]);
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [loadingAuth, setLoadingAuth] = useState(isSupabaseConfigured);
@@ -14,6 +20,22 @@ export default function App() {
   const [modulo, setModulo] = useState('planejamento'); // 'planejamento' | 'execucao' | 'config'
   const [msgLogin, setMsgLogin] = useState('');
   const [erroLogin, setErroLogin] = useState(false);
+  const [ano, setAno] = useState(() => Number(window.localStorage.getItem('compras-emc-ano')) || 2026);
+  const [anoInput, setAnoInput] = useState(String(ano));
+
+  useEffect(() => {
+    window.localStorage.setItem('compras-emc-ano', String(ano));
+    setAnoInput(String(ano));
+  }, [ano]);
+
+  function confirmarAno() {
+    const novoAno = Number(anoInput);
+    if (Number.isInteger(novoAno) && novoAno >= 2020 && novoAno <= 2100) {
+      setAno(novoAno);
+    } else {
+      setAnoInput(String(ano));
+    }
+  }
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -70,6 +92,11 @@ export default function App() {
     e.preventDefault();
     if (!supabase) return;
     setErroLogin(false);
+    if (!EMAILS_AUTORIZADOS.has(email.trim().toLowerCase())) {
+      setErroLogin(true);
+      setMsgLogin('Acesso restrito aos três e-mails autorizados pela EMC.');
+      return;
+    }
     setMsgLogin('Enviando link de acesso...');
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
@@ -124,8 +151,8 @@ export default function App() {
             <h1 className="text-lg font-bold text-slate-900">Compras EMC - UFSC</h1>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Sistema integrado de <strong>Planejamento</strong> e <strong>Execução</strong> (2025-26).
-            O acesso é restrito aos e-mails institucionais cadastrados na aba <strong>Equipe</strong>.
+            Sistema integrado de <strong>Planejamento</strong> e <strong>Execução</strong>.
+            O acesso é restrito aos três e-mails autorizados da EMC.
           </p>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">E-mail institucional</label>
@@ -175,7 +202,7 @@ export default function App() {
           <p className="text-xs text-slate-600 leading-relaxed">
             {authStatus === 'error'
               ? `Não foi possível consultar a tabela equipe no Supabase: ${authError}`
-              : `O e-mail ${session.user.email} não está cadastrado como ativo na aba Equipe. Peça a um membro autorizado para adicioná-lo ou reativá-lo.`}
+              : `O e-mail ${session.user.email} não está entre os três endereços autorizados para este sistema.`}
           </p>
           <button
             onClick={() => supabase.auth.signOut()}
@@ -194,10 +221,26 @@ export default function App() {
       <header className="bg-slate-900 text-white px-6 py-4 shadow">
         <div className="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-4">
           <div>
-            <h1 className="font-bold text-base tracking-tight">[Compras EMC] Planejamento & Execução (2025-26)</h1>
+            <h1 className="font-bold text-base tracking-tight">Compras EMC | Planejamento & Execução</h1>
             <p className="text-xs text-slate-400">Usuário autenticado: {session.user.email}</p>
           </div>
           <nav className="flex flex-wrap items-center gap-2 text-xs">
+            <label className="flex items-center gap-2 rounded-lg bg-slate-800 px-3 py-2 text-slate-200">
+              Ano
+              <input
+                type="number"
+                min="2020"
+                max="2100"
+                value={anoInput}
+                onChange={(e) => setAnoInput(e.target.value)}
+                onBlur={confirmarAno}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+                className="w-20 rounded bg-white px-2 py-1 text-slate-900"
+                aria-label="Ano do ciclo de compras"
+              />
+            </label>
             <button
               onClick={() => setModulo('planejamento')}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-medium transition ${
@@ -238,8 +281,8 @@ export default function App() {
       </header>
 
       <main className="max-w-7xl w-full mx-auto p-6 flex-1">
-        {modulo === 'planejamento' && <PlanejamentoModule />}
-        {modulo === 'execucao' && <ExecucaoModule />}
+        {modulo === 'planejamento' && <PlanejamentoModule ano={ano} onYearCreated={setAno} />}
+        {modulo === 'execucao' && <ExecucaoModule ano={ano} />}
         {modulo === 'config' && <ConfigAutomacoes />}
       </main>
     </div>

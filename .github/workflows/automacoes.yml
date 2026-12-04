@@ -31,6 +31,11 @@ on:
         options:
           - 'false'
           - 'true'
+      confirmar_exclusao_ano:
+        description: 'Digite APAGAR para excluir todos os eventos do ano atual'
+        required: true
+        default: 'NAO'
+        type: string
 
 jobs:
   executar:
@@ -54,8 +59,13 @@ jobs:
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           GOOGLE_CALENDAR_ID: ${{ secrets.GOOGLE_CALENDAR_ID }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          CONFIRMAR_EXCLUSAO_ANO: ${{ github.event.inputs.confirmar_exclusao_ano }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ github.event.inputs.comando }}" = "agenda-limpar-ano" ] && [ "$CONFIRMAR_EXCLUSAO_ANO" != "APAGAR" ]; then
+              echo "::error::Digite APAGAR para confirmar a exclusão de todos os eventos do ano."
+              exit 1
+            fi
             node automations.mjs "${{ github.event.inputs.comando }}" "${{ github.event.inputs.modo_teste }}"
           elif [ "${{ github.event.schedule }}" = "0 10 * * *" ]; then
             node automations.mjs alerta-inicio false

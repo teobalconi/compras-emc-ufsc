@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { supabase, dispararAutomacaoGitHub } from '../lib/supabase';
+import { parseGoogleSheetReference } from '../lib/googleSheets';
 import { Mail, Plus, Trash2 } from 'lucide-react';
 
 export default function ConfigAutomacoes() {
   const [equipe, setEquipe] = useState([]);
   const [grupos, setGrupos] = useState([]);
+  const [fontes, setFontes] = useState([]);
   const [statusMsg, setStatusMsg] = useState('');
-  const [novoMembro, setNovoMembro] = useState({ nome: '', email: '', etapas: '', responsavel: '' });
   const [novoGrupo, setNovoGrupo] = useState({ etapa: 1, grupo: '', descricao: '' });
 
   useEffect(() => {
@@ -14,16 +15,27 @@ export default function ConfigAutomacoes() {
   }, []);
 
   async function carregar() {
-    const [{ data: eq, error: errEq }, { data: gr, error: errGr }] = await Promise.all([
+    const [
+      { data: eq, error: errEq },
+      { data: gr, error: errGr },
+      { data: src, error: errSrc },
+    ] = await Promise.all([
       supabase.from('equipe').select('*').order('nome'),
       supabase.from('grupos_etapa').select('*').order('etapa').order('grupo'),
+      supabase.from('fontes_planilha').select('*').order('source_key'),
     ]);
-    if (errEq || errGr) {
-      setStatusMsg(`❌ Erro ao carregar configurações: ${(errEq || errGr).message}`);
+    if (errEq || errGr || errSrc) {
+      setStatusMsg(`❌ Erro ao carregar configurações: ${(errEq || errGr || errSrc).message}`);
       return;
     }
     setEquipe(eq || []);
     setGrupos(gr || []);
+    setFontes(
+      (src || []).map((fonte) => ({
+        ...fonte,
+        url: `https://docs.google.com/spreadsheets/d/${fonte.spreadsheet_id}/edit`,
+      }))
+    );
   }
 
   async function executar(comando, teste = false) {
@@ -34,14 +46,6 @@ export default function ConfigAutomacoes() {
     } catch (err) {
       setStatusMsg(`❌ ${err.message}`);
     }
-  }
-
-  async function adicionarMembro(e) {
-    e.preventDefault();
-    const { error } = await supabase.from('equipe').insert([novoMembro]);
-    if (error) return alert(error.message);
-    setNovoMembro({ nome: '', email: '', etapas: '', responsavel: '' });
-    carregar();
   }
 
   async function alternarAtivo(membro) {
@@ -58,6 +62,49 @@ export default function ConfigAutomacoes() {
     if (error) return alert(error.message);
     setNovoGrupo({ etapa: 1, grupo: '', descricao: '' });
     carregar();
+  }
+
+  function editarFonte(sourceKey, field, value) {
+    setFontes((current) => current.map((fonte) => {
+      if (fonte.source_key !== sourceKey) return fonte;
+      const updated = { ...fonte, [field]: value };
+      if (field === 'url') {
+        try {
+          const reference = parseGoogleSheetReference(value);
+          if (reference.gid) updated.gid = reference.gid;
+        } catch {
+          // Keep the text editable; validation is shown when the source is saved.
+        }
+      }
+      return updated;
+    }));
+  }
+
+  async function salvarFonte(sourceKey) {
+    const fonte = fontes.find((item) => item.source_key === sourceKey);
+    if (!fonte) return;
+
+    try {
+      const { spreadsheetId } = parseGoogleSheetReference(fonte.url);
+      if (!fonte.gid.trim()) {
+        throw new Error('Informe o gid ou o nome da aba.');
+      }
+      if (fonte.gid.length > 100 || /[\u0000-\u001f]/.test(fonte.gid)) {
+        throw new Error('O identificador da aba é inválido.');
+      }
+      const { error } = await supabase.from('fontes_planilha').upsert({
+        source_key: sourceKey,
+        spreadsheet_id: spreadsheetId,
+        gid: fonte.gid.trim(),
+        intervalo: fonte.intervalo.trim(),
+        updated_at: new Date().toISOString(),
+      });
+      if (error) throw error;
+      setStatusMsg(`✅ Fonte de ${sourceKey} salva. Atualize/importa a aba quando estiver pronta.`);
+      await carregar();
+    } catch (error) {
+      setStatusMsg(`❌ Erro ao salvar fonte: ${error.message}`);
+    }
   }
 
   return (
@@ -106,17 +153,12 @@ export default function ConfigAutomacoes() {
 
       {/* Tabela Equipe */}
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
-        <h3 className="font-bold text-slate-900 text-sm">Equipe e Destinatários de E-mail</h3>
-
-        <form onSubmit={adicionarMembro} className="grid grid-cols-1 md:grid-cols-5 gap-2 text-xs">
-          <input placeholder="Nome *" value={novoMembro.nome} onChange={(e) => setNovoMembro({ ...novoMembro, nome: e.target.value })} className="border p-2 rounded-lg" required />
-          <input type="email" placeholder="E-mail *" value={novoMembro.email} onChange={(e) => setNovoMembro({ ...novoMembro, email: e.target.value })} className="border p-2 rounded-lg" required />
-          <input placeholder="Etapas" value={novoMembro.etapas} onChange={(e) => setNovoMembro({ ...novoMembro, etapas: e.target.value })} className="border p-2 rounded-lg" />
-          <input placeholder="Responsável" value={novoMembro.responsavel} onChange={(e) => setNovoMembro({ ...novoMembro, responsavel: e.target.value })} className="border p-2 rounded-lg" />
-          <button type="submit" className="bg-blue-700 text-white rounded-lg p-2 font-semibold flex items-center justify-center gap-1">
-            <Plus className="w-4 h-4" /> Adicionar
-          </button>
-        </form>
+        <div>
+          <h3 className="font-bold text-slate-900 text-sm">Equipe e destinatários de e-mail</h3>
+          <p className="mt-1 text-xs text-slate-600">
+            A autorização está limitada no banco a teo.balconi@ufsc.br, chefia.emc@contato.ufsc.br e compras.emc@contato.ufsc.br.
+          </p>
+        </div>
 
         <table className="min-w-full text-xs divide-y divide-slate-200">
           <thead className="bg-slate-100">
@@ -149,6 +191,68 @@ export default function ConfigAutomacoes() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div>
+          <h3 className="font-bold text-slate-900 text-sm">Fontes das planilhas / intervalos importados</h3>
+          <p className="mt-1 text-xs text-slate-600">
+            Atualize o link, o gid ou nome da aba e o intervalo A1 no início de cada ciclo. Para importação direta, a planilha precisa permitir leitura por link e usar os cabeçalhos esperados pelo importador.
+          </p>
+        </div>
+        {fontes.map((fonte) => (
+          <form
+            key={fonte.source_key}
+            onSubmit={(e) => {
+              e.preventDefault();
+              salvarFonte(fonte.source_key);
+            }}
+            className="grid grid-cols-1 md:grid-cols-6 gap-2 border-t border-slate-100 pt-4 text-xs"
+          >
+            <label className="md:col-span-2 flex flex-col gap-1 font-semibold text-slate-700">
+              Origem
+              <span className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                {fonte.source_key === 'planejamento' ? 'Planejamento' : 'Execução / Saldo Anual'}
+              </span>
+            </label>
+            <label className="md:col-span-2 flex flex-col gap-1 font-semibold text-slate-700">
+              Link da planilha
+              <input
+                type="url"
+                value={fonte.url}
+                onChange={(e) => editarFonte(fonte.source_key, 'url', e.target.value)}
+                className="border border-slate-300 p-2 rounded-lg font-normal"
+                required
+              />
+            </label>
+            <label className="flex flex-col gap-1 font-semibold text-slate-700">
+              gid ou nome da aba
+              <input
+                value={fonte.gid}
+                onChange={(e) => editarFonte(fonte.source_key, 'gid', e.target.value)}
+                placeholder="Ex.: 1415263767 ou Saldo Anual"
+                className="border border-slate-300 p-2 rounded-lg font-normal"
+              />
+            </label>
+            <label className="flex flex-col gap-1 font-semibold text-slate-700">
+              Intervalo A1
+              <input
+                value={fonte.intervalo}
+                onChange={(e) => editarFonte(fonte.source_key, 'intervalo', e.target.value)}
+                placeholder="Ex.: A1:R ou A2:R500"
+                className="border border-slate-300 p-2 rounded-lg font-normal"
+              />
+            </label>
+            <div className="md:col-span-6 flex justify-end">
+              <button type="submit" className="rounded-lg bg-blue-700 px-3 py-2 font-semibold text-white hover:bg-blue-800">
+                Salvar fonte
+              </button>
+            </div>
+          </form>
+        ))}
+        {fontes.length === 0 && (
+          <p className="text-xs text-amber-800">Execute o seed SQL ou a migração para carregar as duas fontes padrão.</p>
+        )}
       </div>
 
       {/* Tabela Grupos */}

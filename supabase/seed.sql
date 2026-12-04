@@ -6,12 +6,16 @@
 insert into equipe (nome, email, etapas, responsavel) values
   ('Téo Balconi', 'teo.balconi@ufsc.br', 'execução / planejamento', 'Téo Balconi'),
   ('Chefia EMC', 'chefia.emc@contato.ufsc.br', 'recebimento', 'Tadeu Butze'),
-  ('Compras EMC', 'compras.emc@contato.ufsc.br', null, null),
-  ('José Carlos Pereira', 'j.c.carvalho.p@ufsc.br', null, null),
-  ('Tadeu Butze', 'tadeu.b@ufsc.br', null, null)
+  ('Compras EMC', 'compras.emc@contato.ufsc.br', null, null)
 on conflict (email) do nothing;
 
--- 2. Cronograma Anual
+-- 2. Fontes das planilhas anuais (gid numérico ou nome da aba)
+insert into fontes_planilha (source_key, spreadsheet_id, gid, intervalo) values
+  ('planejamento', '1A3nMXjihKmZ8GNbTrX4t_BQuTQpGv-AkkUiouEJyDv0', '1415263767', 'A1:R'),
+  ('execucao', '1b4nIlo6qI07kmDiC3QW5H_IsXZLfQGlLEtKO4_H8rzA', 'Saldo Anual', 'A1:M')
+on conflict (source_key) do nothing;
+
+-- 3. Cronograma Anual
 insert into cronograma_anual (etapa_nome, etapa_num, tipo, atividade, responsavel, dias_uteis, data_inicio, data_fim) values
   ('CRONOGRAMA 1ª ETAPA', 1, 'Inserção', 'Inserção das demandas', 'Unidades', 5, '2026-03-25', '2026-03-31'),
   ('CRONOGRAMA 1ª ETAPA', 1, 'Execução', 'Execução das tarefas conforme divisão', 'Unidades', 15, '2026-04-07', '2026-04-29'),
@@ -24,7 +28,7 @@ insert into cronograma_anual (etapa_nome, etapa_num, tipo, atividade, responsave
   ('CRONOGRAMA 5ª ETAPA', 5, 'Inserção', 'Inserção das demandas', 'Unidades', 5, '2026-10-15', '2026-10-21'),
   ('CRONOGRAMA 5ª ETAPA', 5, 'Execução', 'Execução das tarefas conforme divisão', 'Unidades', 15, '2026-10-27', '2026-11-11');
 
--- 3. Grupos por Etapa (Etapas 1 a 5)
+-- 4. Grupos por Etapa (Etapas 1 a 5)
 insert into grupos_etapa (etapa, grupo, descricao) values
   -- Etapa 1
   (1, '099.01', 'SUPRIMENTOS DE INFORMÁTICA'),

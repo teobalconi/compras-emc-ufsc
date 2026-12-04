@@ -25,6 +25,7 @@ create table if not exists grupos_etapa (
 -- 3. CRONOGRAMA ANUAL (Planejamento)
 create table if not exists cronograma_anual (
   id uuid primary key default gen_random_uuid(),
+  ano int not null default 2026,
   etapa_nome text not null,
   etapa_num int not null check (etapa_num between 1 and 5),
   tipo text not null check (tipo in ('Inserção', 'Execução')),
@@ -38,6 +39,7 @@ create table if not exists cronograma_anual (
 -- 4. PLANEJAMENTO - ITENS DAS 5 ETAPAS (18 colunas padronizadas)
 create table if not exists planejamento_itens (
   id uuid primary key default gen_random_uuid(),
+  ano int not null default 2026,
   etapa int not null check (etapa between 1 and 5),
   num_item text,
   qtd_total numeric(12,2) default 0,
@@ -60,9 +62,23 @@ create table if not exists planejamento_itens (
   created_at timestamptz default now()
 );
 
+-- Acompanhamento por processo (aba de status da Etapa 3)
+create table if not exists planejamento_processos (
+  id uuid primary key default gen_random_uuid(),
+  ano int not null default 2026,
+  etapa int not null check (etapa between 1 and 5),
+  processo text not null,
+  pesquisa_preco text,
+  grupo text,
+  sd text,
+  created_at timestamptz default now(),
+  unique (ano, etapa, processo, grupo, sd)
+);
+
 -- 5. EXECUÇÃO - SALDO ANUAL
 create table if not exists saldo_anual (
   id uuid primary key default gen_random_uuid(),
+  ano int not null default 2026,
   setor text not null default 'EMC/CTC',
   edital_oficio text not null,
   item text not null,
@@ -82,6 +98,7 @@ create table if not exists saldo_anual (
 -- 6. EXECUÇÃO - REGISTRO DE PEDIDOS / EMPENHOS (abate automaticamente do saldo_setor)
 create table if not exists execucao_pedidos (
   id uuid primary key default gen_random_uuid(),
+  ano int not null default 2026,
   saldo_item_id uuid references saldo_anual(id) on delete restrict,
   data_pedido date not null default current_date,
   solicitante text not null,
@@ -91,6 +108,15 @@ create table if not exists execucao_pedidos (
   status text default 'Solicitado' check (status in ('Solicitado', 'Empenhado', 'Entregue', 'Cancelado')),
   observacao text,
   created_at timestamptz default now()
+);
+
+-- 7. FONTES CONFIGURÁVEIS PARA IMPORTAÇÃO DE PLANILHAS
+create table if not exists fontes_planilha (
+  source_key text primary key check (source_key in ('planejamento', 'execucao')),
+  spreadsheet_id text not null,
+  gid text not null default '',
+  intervalo text not null default '',
+  updated_at timestamptz not null default now()
 );
 
 -- Trigger: Recalcula saldo_setor automaticamente a partir de qt_def_setor menos pedidos ativos
@@ -126,10 +152,12 @@ create trigger trg_atualiza_saldo_setor
 after insert or update or delete on execucao_pedidos
 for each row execute function recalcular_saldo_setor();
 
--- 7. VIEW: ATAS VIGENTES (consolida os pregões ativos a partir do Saldo Anual)
-create or replace view atas_vigentes
+-- 8. VIEW: ATAS VIGENTES (consolida os pregões ativos a partir do Saldo Anual)
+drop view if exists atas_vigentes;
+create view atas_vigentes
 with (security_invoker = true) as
 select
+  ano,
   edital_oficio,
   setor,
   min(fim_vigencia) as fim_vigencia,
@@ -143,7 +171,7 @@ select
     else 'Vigente'
   end as status_ata
 from saldo_anual
-group by edital_oficio, setor
+group by ano, edital_oficio, setor
 order by fim_vigencia asc;
 
 -- Função SECURITY DEFINER para checar autorização sem causar recursão infinita na tabela equipe
@@ -158,6 +186,11 @@ as $$
     select 1
     from public.equipe e
     where lower(e.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+      and lower(e.email) in (
+        'teo.balconi@ufsc.br',
+        'chefia.emc@contato.ufsc.br',
+        'compras.emc@contato.ufsc.br'
+      )
       and e.ativo = true
   );
 $$;
@@ -167,12 +200,52 @@ alter table equipe enable row level security;
 alter table grupos_etapa enable row level security;
 alter table cronograma_anual enable row level security;
 alter table planejamento_itens enable row level security;
+alter table planejamento_processos enable row level security;
 alter table saldo_anual enable row level security;
 alter table execucao_pedidos enable row level security;
+alter table fontes_planilha enable row level security;
 
 drop policy if exists "Acesso equipe autorizada" on equipe;
-create policy "Acesso equipe autorizada" on equipe
-  for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
+drop policy if exists "Equipe: leitura autorizada" on equipe;
+drop policy if exists "Equipe: insercao allowlist" on equipe;
+drop policy if exists "Equipe: atualizacao allowlist" on equipe;
+drop policy if exists "Equipe: exclusao allowlist" on equipe;
+create policy "Equipe: leitura autorizada" on equipe
+  for select using (is_equipe_autorizada());
+create policy "Equipe: insercao allowlist" on equipe
+  for insert with check (
+    is_equipe_autorizada()
+    and lower(email) in (
+      'teo.balconi@ufsc.br',
+      'chefia.emc@contato.ufsc.br',
+      'compras.emc@contato.ufsc.br'
+    )
+  );
+create policy "Equipe: atualizacao allowlist" on equipe
+  for update using (
+    is_equipe_autorizada()
+    and lower(email) in (
+      'teo.balconi@ufsc.br',
+      'chefia.emc@contato.ufsc.br',
+      'compras.emc@contato.ufsc.br'
+    )
+  ) with check (
+    is_equipe_autorizada()
+    and lower(email) in (
+      'teo.balconi@ufsc.br',
+      'chefia.emc@contato.ufsc.br',
+      'compras.emc@contato.ufsc.br'
+    )
+  );
+create policy "Equipe: exclusao allowlist" on equipe
+  for delete using (
+    is_equipe_autorizada()
+    and lower(email) in (
+      'teo.balconi@ufsc.br',
+      'chefia.emc@contato.ufsc.br',
+      'compras.emc@contato.ufsc.br'
+    )
+  );
 
 drop policy if exists "Acesso grupos" on grupos_etapa;
 create policy "Acesso grupos" on grupos_etapa
@@ -186,10 +259,18 @@ drop policy if exists "Acesso planejamento" on planejamento_itens;
 create policy "Acesso planejamento" on planejamento_itens
   for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
 
+drop policy if exists "Acesso processos planejamento" on planejamento_processos;
+create policy "Acesso processos planejamento" on planejamento_processos
+  for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
+
 drop policy if exists "Acesso saldo" on saldo_anual;
 create policy "Acesso saldo" on saldo_anual
   for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
 
 drop policy if exists "Acesso execucao" on execucao_pedidos;
 create policy "Acesso execucao" on execucao_pedidos
+  for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
+
+drop policy if exists "Acesso fontes planilha" on fontes_planilha;
+create policy "Acesso fontes planilha" on fontes_planilha
   for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());

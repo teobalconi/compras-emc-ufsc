@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import Papa from 'papaparse';
 import { supabase } from '../lib/supabase';
+import { fetchGoogleSheetCsv, parseGoogleSheetCsv } from '../lib/googleSheets';
 import {
   parseNumeroBR,
   formatBRL,
@@ -36,7 +36,7 @@ const PEDIDO_INICIAL = {
   observacao: '',
 };
 
-export default function ExecucaoModule() {
+export default function ExecucaoModule({ ano }) {
   const [aba, setAba] = useState('saldo'); // 'saldo' | 'execucao' | 'atas'
   const [saldos, setSaldos] = useState([]);
   const [pedidos, setPedidos] = useState([]);
@@ -54,17 +54,18 @@ export default function ExecucaoModule() {
 
   useEffect(() => {
     carregar();
-  }, [aba]);
+  }, [aba, ano]);
 
   async function carregar() {
     const [{ data: dSaldos, error: errS }, { data: dPedidos, error: errP }, { data: dAtas, error: errA }] =
       await Promise.all([
-        supabase.from('saldo_anual').select('*').order('fim_vigencia'),
+        supabase.from('saldo_anual').select('*').eq('ano', ano).order('fim_vigencia'),
         supabase
           .from('execucao_pedidos')
           .select('*, saldo_anual(edital_oficio, item, descricao, unidade)')
+          .eq('ano', ano)
           .order('data_pedido', { ascending: false }),
-        supabase.from('atas_vigentes').select('*'),
+        supabase.from('atas_vigentes').select('*').eq('ano', ano),
       ]);
 
     const erro = errS || errP || errA;
@@ -85,6 +86,7 @@ export default function ExecucaoModule() {
       novoSaldo.saldo_setor === '' ? qtDefSetor : Number(novoSaldo.saldo_setor || 0);
 
     const payload = {
+      ano,
       setor: novoSaldo.setor.trim() || 'EMC/CTC',
       edital_oficio: novoSaldo.edital_oficio.trim(),
       item: novoSaldo.item.trim(),
@@ -182,6 +184,7 @@ export default function ExecucaoModule() {
     }
 
     const payload = {
+      ano,
       saldo_item_id: novoPedido.saldo_item_id,
       solicitante: novoPedido.solicitante.trim(),
       laboratorio_setor: novoPedido.laboratorio_setor.trim(),
@@ -248,46 +251,99 @@ export default function ExecucaoModule() {
     carregar();
   }
 
-  function importarSaldoCSV(e) {
+  function mapearSaldosImportados(csv, intervalo = '') {
+    const registros = parseGoogleSheetCsv(csv, intervalo)
+      .map((r) => {
+        const saldoAtual = parseNumeroBR(r['Saldo Setor'] || r['Saldo'] || r['Saldo atual']);
+        const quantidadeDefinida = r['Qt. def. setor'];
+        const item = r['Item'] || r.item || r['Nº Item'] || '';
+        return {
+          ano,
+          setor: r['Setor'] || 'EMC/CTC',
+          edital_oficio: r['Nº edital/ofício'] || r.edital_oficio || r.Edital || r.Pregão || '',
+          item: String(item),
+          codigo: r['Código'] || r.codigo || '',
+          unidade: r['Unid.'] || r.unidade || 'UN',
+          descricao: r['Descrição'] || r.Descricao || r['Descrição do item'] || String(item),
+          licitado: parseNumeroBR(r.Licitado),
+          saldo_total: parseNumeroBR(r['Saldo total']) || saldoAtual,
+          qt_def_setor:
+            quantidadeDefinida !== undefined && String(quantidadeDefinida).trim() !== ''
+              ? parseNumeroBR(quantidadeDefinida)
+              : saldoAtual,
+          saldo_setor: saldoAtual,
+          valor_unitario: parseNumeroBR(r['Valor unit.']),
+          fim_vigencia: parseDataBRtoISO(
+            r['Fim vigência'] || r['Data de vencimento'] || r['Data vencimento'] || r.Vencimento
+          ),
+          detalhamento: r['Detalhamento do item'] || '',
+        };
+      })
+      .filter((r) => r.item || r.descricao);
+    if (registros.some((r) => !r.fim_vigencia)) {
+      throw new Error('Há itens sem data de vencimento válida; revise o cabeçalho e as datas antes de importar.');
+    }
+    return registros;
+  }
+
+  async function importarRegistrosSaldo(registros, origem) {
+    if (!registros.length) {
+      setFeedback('❌ Nenhuma linha válida encontrada no intervalo configurado.');
+      return;
+    }
+    if (!confirm(`${registros.length} itens serão acrescentados ao Saldo Anual de ${ano}. Nenhum saldo existente será substituído. Continuar?`)) {
+      setFeedback('Importação cancelada.');
+      return;
+    }
+
+    const { error } = await supabase.from('saldo_anual').insert(registros);
+    if (error) {
+      setFeedback(`❌ Erro ao importar ${origem}: ${error.message}`);
+      return;
+    }
+    setFeedback(`✅ ${registros.length} itens importados para o Saldo Anual (${ano})!`);
+    carregar();
+  }
+
+  async function importarSaldoCSV(e) {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: async (results) => {
-        const registros = results.data
-          .filter((r) => r['Descrição'] || r['descricao'])
-          .map((r) => ({
-            setor: r['Setor'] || 'EMC/CTC',
-            edital_oficio: r['Nº edital/ofício'] || r['edital_oficio'] || '',
-            item: String(r['Item'] || r['item'] || ''),
-            codigo: r['Código'] || r['codigo'] || '',
-            unidade: r['Unid.'] || r['unidade'] || 'UN',
-            descricao: r['Descrição'] || r['descricao'] || '',
-            licitado: parseNumeroBR(r['Licitado']),
-            saldo_total: parseNumeroBR(r['Saldo total']),
-            qt_def_setor: parseNumeroBR(r['Qt. def. setor']),
-            saldo_setor: parseNumeroBR(r['Saldo Setor']),
-            valor_unitario: parseNumeroBR(r['Valor unit.']),
-            fim_vigencia: parseDataBRtoISO(r['Fim vigência']) || '2026-12-31',
-            detalhamento: r['Detalhamento do item'] || '',
-          }));
+    try {
+      await importarRegistrosSaldo(mapearSaldosImportados(await file.text()), 'CSV');
+    } catch (error) {
+      setFeedback(`❌ ${error.message}`);
+    } finally {
+      e.target.value = '';
+    }
+  }
 
-        if (!registros.length) {
-          alert('Nenhuma linha válida encontrada no CSV de Saldo Anual.');
-          return;
-        }
+  async function importarFonteExecucao() {
+    setFeedback('Lendo a planilha configurada...');
+    const { data: fonte, error } = await supabase
+      .from('fontes_planilha')
+      .select('spreadsheet_id, gid, intervalo')
+      .eq('source_key', 'execucao')
+      .maybeSingle();
 
-        const { error } = await supabase.from('saldo_anual').insert(registros);
-        if (error) alert('Erro ao importar: ' + error.message);
-        else {
-          setFeedback(`✅ ${registros.length} itens importados para Saldo Anual!`);
-          carregar();
-        }
-        e.target.value = '';
-      },
-    });
+    if (error) {
+      setFeedback(`❌ Erro ao carregar a fonte de Execução: ${error.message}`);
+      return;
+    }
+    if (!fonte?.gid) {
+      setFeedback('❌ Configure o link e o gid da aba de Saldo Anual em Equipe, Grupos & E-mails.');
+      return;
+    }
+
+    try {
+      const csv = await fetchGoogleSheetCsv(supabase, {
+        spreadsheetId: fonte.spreadsheet_id,
+        gid: fonte.gid,
+      });
+      await importarRegistrosSaldo(mapearSaldosImportados(csv, fonte.intervalo), 'planilha');
+    } catch (error) {
+      setFeedback(`❌ ${error.message}`);
+    }
   }
 
   const saldosFiltrados = saldos.filter((s) =>
@@ -361,6 +417,13 @@ export default function ExecucaoModule() {
                 Importar CSV Saldo Anual
                 <input type="file" accept=".csv" onChange={importarSaldoCSV} className="hidden" />
               </label>
+              <button
+                onClick={importarFonteExecucao}
+                className="bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Importar planilha configurada
+              </button>
             </div>
           </div>
 

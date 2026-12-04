@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import Papa from 'papaparse';
 import { supabase, dispararAutomacaoGitHub } from '../lib/supabase';
 import { parseNumeroBR, formatBRL } from '../lib/utils';
+import { fetchGoogleSheetCsv, parseGoogleSheetCsv } from '../lib/googleSheets';
 import { Calendar, Trash2, Upload, Plus, Search, RefreshCw, Download, Pencil, X } from 'lucide-react';
 
 const CAMPOS_INICIAIS = {
@@ -24,9 +25,10 @@ const CAMPOS_INICIAIS = {
   sd: '',
 };
 
-export default function PlanejamentoModule() {
+export default function PlanejamentoModule({ ano, onYearCreated }) {
   const [aba, setAba] = useState('etapa-1'); // 'etapa-1'..'etapa-5' | 'cronograma'
   const [itens, setItens] = useState([]);
+  const [processos, setProcessos] = useState([]);
   const [grupos, setGrupos] = useState([]);
   const [cronograma, setCronograma] = useState([]);
   const [novoItem, setNovoItem] = useState(CAMPOS_INICIAIS);
@@ -41,28 +43,40 @@ export default function PlanejamentoModule() {
     setEditandoId(null);
     setNovoItem(CAMPOS_INICIAIS);
     carregarDados();
-  }, [aba]);
+  }, [aba, ano]);
 
   async function carregarDados() {
     setLoading(true);
     if (etapaAtual) {
-      const [{ data: dItens, error: errItens }, { data: dGrupos, error: errGrupos }] = await Promise.all([
-        supabase.from('planejamento_itens').select('*').eq('etapa', etapaAtual),
+      const [
+        { data: dItens, error: errItens },
+        { data: dGrupos, error: errGrupos },
+        { data: dProcessos, error: errProcessos },
+      ] = await Promise.all([
+        supabase.from('planejamento_itens').select('*').eq('etapa', etapaAtual).eq('ano', ano),
         supabase.from('grupos_etapa').select('*').eq('etapa', etapaAtual).order('grupo'),
+        supabase
+          .from('planejamento_processos')
+          .select('*')
+          .eq('etapa', etapaAtual)
+          .eq('ano', ano)
+          .order('processo'),
       ]);
-      if (errItens || errGrupos) {
-        setFeedback(`❌ Erro ao carregar dados: ${(errItens || errGrupos).message}`);
+      if (errItens || errGrupos || errProcessos) {
+        setFeedback(`❌ Erro ao carregar dados: ${(errItens || errGrupos || errProcessos).message}`);
       } else {
         const ordenados = [...(dItens || [])].sort((a, b) =>
           String(a.num_item || '').localeCompare(String(b.num_item || ''), 'pt-BR', { numeric: true })
         );
         setItens(ordenados);
         setGrupos(dGrupos || []);
+        setProcessos(dProcessos || []);
       }
     } else {
       const { data, error } = await supabase
         .from('cronograma_anual')
         .select('*')
+        .eq('ano', ano)
         .order('etapa_num')
         .order('tipo', { ascending: false });
       if (error) {
@@ -78,6 +92,7 @@ export default function PlanejamentoModule() {
     e.preventDefault();
     const payload = {
       ...novoItem,
+      ano,
       etapa: etapaAtual,
       qtd_total: Number(novoItem.qtd_total || 0),
       valor_unitario: Number(novoItem.valor_unitario || 0),
@@ -97,6 +112,69 @@ export default function PlanejamentoModule() {
     setEditandoId(null);
     setNovoItem(CAMPOS_INICIAIS);
     carregarDados();
+  }
+
+  async function criarCronogramaProximoAno() {
+    const novoAno = Number(ano) + 1;
+    const { data: existente, error: erroBusca } = await supabase
+      .from('cronograma_anual')
+      .select('id')
+      .eq('ano', novoAno)
+      .limit(1);
+
+    if (erroBusca) {
+      setFeedback(`❌ Erro ao verificar o cronograma de ${novoAno}: ${erroBusca.message}`);
+      return;
+    }
+    if (existente?.length) {
+      setFeedback(`O cronograma de ${novoAno} já existe; selecione esse ano no cabeçalho.`);
+      onYearCreated(novoAno);
+      return;
+    }
+
+    const modelos = cronograma.length
+      ? cronograma
+      : [1, 2, 3, 4, 5].flatMap((etapa) => [
+          {
+            etapa_nome: `CRONOGRAMA ${etapa}ª ETAPA`,
+            etapa_num: etapa,
+            tipo: 'Inserção',
+            atividade: 'Inserção das demandas',
+            responsavel: 'Unidades',
+            dias_uteis: 5,
+          },
+          {
+            etapa_nome: `CRONOGRAMA ${etapa}ª ETAPA`,
+            etapa_num: etapa,
+            tipo: 'Execução',
+            atividade: 'Execução das tarefas conforme divisão',
+            responsavel: 'Unidades',
+            dias_uteis: 15,
+          },
+        ]);
+    const deslocarData = (data) => {
+      if (!data) return null;
+      const [, mes, dia] = data.split('-').map(Number);
+      return new Date(Date.UTC(novoAno, mes - 1, dia)).toISOString().slice(0, 10);
+    };
+    const registros = modelos.map((linha) => ({
+      ano: novoAno,
+      etapa_nome: linha.etapa_nome,
+      etapa_num: linha.etapa_num,
+      tipo: linha.tipo,
+      atividade: linha.atividade,
+      responsavel: linha.responsavel || 'Unidades',
+      dias_uteis: linha.dias_uteis,
+      data_inicio: deslocarData(linha.data_inicio),
+      data_fim: deslocarData(linha.data_fim),
+    }));
+    const { error } = await supabase.from('cronograma_anual').insert(registros);
+    if (error) {
+      setFeedback(`❌ Erro ao criar o cronograma de ${novoAno}: ${error.message}`);
+      return;
+    }
+    setFeedback(`✅ Cronograma de ${novoAno} criado; revise as datas antes de sincronizar a agenda.`);
+    onYearCreated(novoAno);
   }
 
   function iniciarEdicao(item) {
@@ -138,10 +216,11 @@ export default function PlanejamentoModule() {
     carregarDados();
   }
 
-  async function atualizarDataCronograma(id, campo, valor) {
+  async function atualizarCampoCronograma(id, campo, valor) {
+    const valorAtualizado = campo.startsWith('data_') ? valor || null : valor;
     const { error } = await supabase
       .from('cronograma_anual')
-      .update({ [campo]: valor || null })
+      .update({ [campo]: valorAtualizado })
       .eq('id', id);
     if (error) {
       setFeedback(`❌ Erro ao atualizar data: ${error.message}`);
@@ -150,52 +229,133 @@ export default function PlanejamentoModule() {
     carregarDados();
   }
 
-  function importarCSV(e) {
+  function mapearItensImportados(csv, intervalo = '') {
+    const linhas = parseGoogleSheetCsv(csv, intervalo);
+    if (linhas.some((r) => 'Pesquisa de Preço' in r || 'Grupo' in r)) {
+      return {
+        tipo: 'processos',
+        registros: linhas
+          .filter((r) => r['Processo'] || r.processo)
+          .map((r) => ({
+            ano,
+            etapa: etapaAtual,
+            processo: String(r['Processo'] || r.processo).trim(),
+            pesquisa_preco: r['Pesquisa de Preço'] || r.pesquisa_preco || '',
+            grupo: r['Grupo'] || r.grupo || '',
+            sd: r.SD || r.sd || '',
+          })),
+      };
+    }
+
+    return {
+      tipo: 'itens',
+      registros: linhas
+        .filter((r) => r['Descrição Resumida'] || r['descricao_resumida'])
+        .map((r) => ({
+          ano,
+          etapa: etapaAtual,
+          num_item: r['Nº Item'] || r['num_item'] || '',
+          qtd_total: parseNumeroBR(r['Qtd. Total'] || r['qtd_total']),
+          processo: r['Processo'] || r['processo'] || '',
+          responsavel_pesquisa: r['Responsável pela Pesquisa'] || r['responsavel_pesquisa'] || '',
+          item_comp: r['Item comp.'] || r['item_comp'] || 'Não',
+          item_excl: r['Item excl.'] || r['item_excl'] || '',
+          dem_excl: r['Dem. excl.'] || r['dem_excl'] || '',
+          pecul: r['Pecul.'] || r['pecul'] || '',
+          cod_siasg: r['Cód. SIASG'] || r['cod_siasg'] || '',
+          codigo_item: r['Código do item'] || r['codigo_item'] || '',
+          unidade_medida: r['Unidade de Medida'] || r['unidade_medida'] || 'UN',
+          descricao_resumida: r['Descrição Resumida'] || r['descricao_resumida'] || '',
+          especificacao: r['Especificação'] || r['especificacao'] || '',
+          detalhamento: r['Detalhamento (especificação complementar)'] || r['detalhamento'] || '',
+          valor_unitario: parseNumeroBR(r['Valor unitário'] || r['valor_unitario']),
+          emc_ctc: parseNumeroBR(r['EMC/CTC'] || r['emc_ctc']),
+          sd: r['SD'] || r['sd'] || '',
+        })),
+    };
+  }
+
+  async function importarRegistros(importacao, origem) {
+    const { tipo, registros } = importacao;
+    if (!registros.length) {
+      setFeedback('❌ Nenhuma linha válida encontrada no intervalo configurado.');
+      return;
+    }
+    const descricao = tipo === 'processos' ? 'processos' : 'itens';
+    const confirmado =
+      tipo === 'processos'
+        ? `${registros.length} processos serão atualizados na Etapa ${etapaAtual} de ${ano}. Continuar?`
+        : `${registros.length} itens serão acrescentados à Etapa ${etapaAtual} de ${ano}. Nenhum dado existente será substituído. Continuar?`;
+    if (!confirm(confirmado)) {
+      setFeedback('Importação cancelada.');
+      return;
+    }
+
+    const { error } =
+      tipo === 'processos'
+        ? await supabase
+            .from('planejamento_processos')
+            .upsert(registros, { onConflict: 'ano,etapa,processo,grupo,sd' })
+        : await supabase.from('planejamento_itens').insert(registros);
+    if (error) {
+      setFeedback(`❌ Erro ao importar ${origem}: ${error.message}`);
+      return;
+    }
+
+    setFeedback(`✅ ${registros.length} ${descricao} importados para a Etapa ${etapaAtual} (${ano})!`);
+    carregarDados();
+  }
+
+  async function excluirProcesso(id) {
+    if (!confirm('Excluir este processo do acompanhamento da etapa?')) return;
+    const { error } = await supabase.from('planejamento_processos').delete().eq('id', id);
+    if (error) {
+      setFeedback(`❌ Erro ao excluir processo: ${error.message}`);
+      return;
+    }
+    carregarDados();
+  }
+
+  async function importarCSV(e) {
     const file = e.target.files?.[0];
     if (!file || !etapaAtual) return;
 
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: async (results) => {
-        const registros = results.data
-          .filter((r) => r['Descrição Resumida'] || r['descricao_resumida'])
-          .map((r) => ({
-            etapa: etapaAtual,
-            num_item: r['Nº Item'] || r['num_item'] || '',
-            qtd_total: parseNumeroBR(r['Qtd. Total'] || r['qtd_total']),
-            processo: r['Processo'] || r['processo'] || '',
-            responsavel_pesquisa: r['Responsável pela Pesquisa'] || r['responsavel_pesquisa'] || '',
-            item_comp: r['Item comp.'] || r['item_comp'] || 'Não',
-            item_excl: r['Item excl.'] || r['item_excl'] || '',
-            dem_excl: r['Dem. excl.'] || r['dem_excl'] || '',
-            pecul: r['Pecul.'] || r['pecul'] || '',
-            cod_siasg: r['Cód. SIASG'] || r['cod_siasg'] || '',
-            codigo_item: r['Código do item'] || r['codigo_item'] || '',
-            unidade_medida: r['Unidade de Medida'] || r['unidade_medida'] || 'UN',
-            descricao_resumida: r['Descrição Resumida'] || r['descricao_resumida'] || '',
-            especificacao: r['Especificação'] || r['especificacao'] || '',
-            detalhamento: r['Detalhamento (especificação complementar)'] || r['detalhamento'] || '',
-            valor_unitario: parseNumeroBR(r['Valor unitário'] || r['valor_unitario']),
-            emc_ctc: parseNumeroBR(r['EMC/CTC'] || r['emc_ctc']),
-            sd: r['SD'] || r['sd'] || '',
-          }));
+    try {
+      await importarRegistros(mapearItensImportados(await file.text()), 'CSV');
+    } catch (error) {
+      setFeedback(`❌ ${error.message}`);
+    } finally {
+      e.target.value = '';
+    }
+  }
 
-        if (!registros.length) {
-          alert('Nenhuma linha válida encontrada no CSV.');
-          return;
-        }
+  async function importarFontePlanilha() {
+    if (!etapaAtual) return;
+    setFeedback('Lendo a planilha configurada...');
+    const { data: fonte, error } = await supabase
+      .from('fontes_planilha')
+      .select('spreadsheet_id, gid, intervalo')
+      .eq('source_key', 'planejamento')
+      .maybeSingle();
 
-        const { error } = await supabase.from('planejamento_itens').insert(registros);
-        if (error) {
-          alert('Erro ao importar CSV: ' + error.message);
-        } else {
-          setFeedback(`✅ ${registros.length} itens importados para a Etapa ${etapaAtual}!`);
-          carregarDados();
-        }
-        e.target.value = '';
-      },
-    });
+    if (error) {
+      setFeedback(`❌ Erro ao carregar a fonte de Planejamento: ${error.message}`);
+      return;
+    }
+    if (!fonte?.gid) {
+      setFeedback('❌ Configure o link e o gid da aba de Planejamento em Equipe, Grupos & E-mails.');
+      return;
+    }
+
+    try {
+      const csv = await fetchGoogleSheetCsv(supabase, {
+        spreadsheetId: fonte.spreadsheet_id,
+        gid: fonte.gid,
+      });
+      await importarRegistros(mapearItensImportados(csv, fonte.intervalo), 'planilha');
+    } catch (error) {
+      setFeedback(`❌ ${error.message}`);
+    }
   }
 
   function exportarCSV() {
@@ -231,10 +391,26 @@ export default function PlanejamentoModule() {
   }
 
   async function acionarAgenda(comando) {
+    if (
+      comando === 'agenda-limpar-ano' &&
+      !window.confirm(
+        `Esta ação excluirá todos os eventos da agenda no ano atual (${new Intl.DateTimeFormat('en-US', {
+          timeZone: 'America/Sao_Paulo',
+          year: 'numeric',
+        }).format(new Date())}), não apenas os do cronograma. Deseja continuar?`
+      )
+    ) {
+      return;
+    }
+
     setFeedback('Acionando integração com Google Agenda...');
     try {
-      await dispararAutomacaoGitHub(comando, false);
-      setFeedback(`✅ Comando "${comando}" enviado ao GitHub Actions! A agenda será atualizada em instantes.`);
+      await dispararAutomacaoGitHub(comando, false, comando === 'agenda-limpar-ano');
+      setFeedback(
+        comando === 'agenda-limpar-cronograma'
+          ? '✅ Prévia solicitada. Nada será apagado; consulte os logs da execução no GitHub Actions.'
+          : `✅ Comando "${comando}" enviado ao GitHub Actions! A agenda será atualizada em instantes.`
+      );
     } catch (err) {
       setFeedback(`❌ ${err.message}`);
     }
@@ -465,6 +641,13 @@ export default function PlanejamentoModule() {
                 <input type="file" accept=".csv" onChange={importarCSV} className="hidden" />
               </label>
               <button
+                onClick={importarFontePlanilha}
+                className="bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Importar planilha configurada
+              </button>
+              <button
                 onClick={exportarCSV}
                 className="bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5"
               >
@@ -557,11 +740,66 @@ export default function PlanejamentoModule() {
               </tbody>
             </table>
           </div>
+          <div className="overflow-x-auto bg-white border border-slate-200 rounded-xl shadow-sm">
+            <div className="p-3 border-b border-slate-200">
+              <h3 className="text-sm font-bold text-slate-900">
+                Acompanhamento de processos — Etapa {etapaAtual}
+              </h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Importado das abas com as colunas Processo, Pesquisa de Preço, Grupo e SD.
+              </p>
+            </div>
+            <table className="min-w-full text-xs divide-y divide-slate-200">
+              <thead className="bg-slate-100 text-slate-700">
+                <tr>
+                  <th className="p-2.5 text-left">Processo</th>
+                  <th className="p-2.5 text-left">Pesquisa de Preço</th>
+                  <th className="p-2.5 text-left">Grupo</th>
+                  <th className="p-2.5 text-left">SD</th>
+                  <th className="p-2.5">Ação</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {processos.length ? (
+                  processos.map((processo) => (
+                    <tr key={processo.id}>
+                      <td className="p-2 font-mono">{processo.processo}</td>
+                      <td className="p-2">{processo.pesquisa_preco || '-'}</td>
+                      <td className="p-2">{processo.grupo || '-'}</td>
+                      <td className="p-2">{processo.sd || '-'}</td>
+                      <td className="p-2 text-center">
+                        <button
+                          onClick={() => excluirProcesso(processo.id)}
+                          className="text-red-600 hover:text-red-800 p-1"
+                          title="Excluir processo"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={5} className="p-4 text-center text-slate-500">
+                      Nenhum processo importado para esta etapa.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </>
       ) : (
         /* Sub-aba Cronograma Anual + Botões Google Agenda */
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
+            <button
+              onClick={criarCronogramaProximoAno}
+              className="bg-blue-700 hover:bg-blue-800 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              Criar cronograma de {Number(ano) + 1}
+            </button>
             <button
               onClick={() => acionarAgenda('agenda-sync')}
               className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5"
@@ -574,7 +812,7 @@ export default function PlanejamentoModule() {
               className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5"
             >
               <RefreshCw className="w-4 h-4" />
-              Apagar Eventos "CRONOGRAMA"
+              Simular remoção de eventos "CRONOGRAMA"
             </button>
             <button
               onClick={() => acionarAgenda('agenda-limpar-ano')}
@@ -601,14 +839,43 @@ export default function PlanejamentoModule() {
                 {cronograma.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50">
                     <td className="p-2.5 font-semibold">{c.etapa_nome}</td>
-                    <td className="p-2.5">{c.atividade}</td>
-                    <td className="p-2.5 text-center">{c.responsavel}</td>
-                    <td className="p-2.5 text-center">{c.dias_uteis}</td>
+                    <td className="p-2.5">
+                      <input
+                        defaultValue={c.atividade}
+                        onBlur={(e) => {
+                          if (e.target.value !== c.atividade) atualizarCampoCronograma(c.id, 'atividade', e.target.value);
+                        }}
+                        className="w-full min-w-48 border border-slate-300 rounded px-2 py-1"
+                        aria-label={`Atividade da etapa ${c.etapa_num}`}
+                      />
+                    </td>
+                    <td className="p-2.5 text-center">
+                      <input
+                        defaultValue={c.responsavel}
+                        onBlur={(e) => {
+                          if (e.target.value !== c.responsavel) atualizarCampoCronograma(c.id, 'responsavel', e.target.value);
+                        }}
+                        className="w-32 border border-slate-300 rounded px-2 py-1"
+                        aria-label={`Responsável da etapa ${c.etapa_num}`}
+                      />
+                    </td>
+                    <td className="p-2.5 text-center">
+                      <input
+                        type="number"
+                        min="0"
+                        defaultValue={c.dias_uteis}
+                        onBlur={(e) => {
+                          if (Number(e.target.value) !== c.dias_uteis) atualizarCampoCronograma(c.id, 'dias_uteis', Number(e.target.value));
+                        }}
+                        className="w-20 border border-slate-300 rounded px-2 py-1"
+                        aria-label={`Dias úteis da etapa ${c.etapa_num}`}
+                      />
+                    </td>
                     <td className="p-2.5 text-center">
                       <input
                         type="date"
                         value={c.data_inicio || ''}
-                        onChange={(e) => atualizarDataCronograma(c.id, 'data_inicio', e.target.value)}
+                        onChange={(e) => atualizarCampoCronograma(c.id, 'data_inicio', e.target.value)}
                         className="border border-slate-300 rounded px-2 py-1 text-xs"
                       />
                     </td>
@@ -616,7 +883,7 @@ export default function PlanejamentoModule() {
                       <input
                         type="date"
                         value={c.data_fim || ''}
-                        onChange={(e) => atualizarDataCronograma(c.id, 'data_fim', e.target.value)}
+                        onChange={(e) => atualizarCampoCronograma(c.id, 'data_fim', e.target.value)}
                         className="border border-slate-300 rounded px-2 py-1 text-xs"
                       />
                     </td>
