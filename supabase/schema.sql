@@ -112,7 +112,17 @@ create table if not exists execucao_pedidos (
 
 -- 7. FONTES CONFIGURÁVEIS PARA IMPORTAÇÃO DE PLANILHAS
 create table if not exists fontes_planilha (
-  source_key text primary key check (source_key in ('planejamento', 'execucao')),
+  source_key text primary key check (
+    source_key in (
+      'planejamento',
+      'planejamento_etapa_1',
+      'planejamento_etapa_2',
+      'planejamento_etapa_3',
+      'planejamento_etapa_4',
+      'planejamento_etapa_5',
+      'execucao'
+    )
+  ),
   spreadsheet_id text not null,
   gid text not null default '',
   intervalo text not null default '',

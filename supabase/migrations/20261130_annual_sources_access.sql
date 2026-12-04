@@ -19,7 +19,17 @@ create table if not exists planejamento_processos (
 alter table planejamento_processos enable row level security;
 
 create table if not exists fontes_planilha (
-  source_key text primary key check (source_key in ('planejamento', 'execucao')),
+  source_key text primary key check (
+    source_key in (
+      'planejamento',
+      'planejamento_etapa_1',
+      'planejamento_etapa_2',
+      'planejamento_etapa_3',
+      'planejamento_etapa_4',
+      'planejamento_etapa_5',
+      'execucao'
+    )
+  ),
   spreadsheet_id text not null,
   gid text not null default '',
   intervalo text not null default '',

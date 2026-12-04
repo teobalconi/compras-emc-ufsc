@@ -3,6 +3,21 @@ import { supabase, dispararAutomacaoGitHub } from '../lib/supabase';
 import { parseGoogleSheetReference } from '../lib/googleSheets';
 import { Mail, Plus, Trash2 } from 'lucide-react';
 
+const FONTES_PADRAO = [
+  ...[1, 2, 3, 4, 5].map((etapa) => ({
+    source_key: `planejamento_etapa_${etapa}`,
+    spreadsheet_id: '',
+    gid: '',
+    intervalo: 'A5:P',
+  })),
+  { source_key: 'execucao', spreadsheet_id: '', gid: '', intervalo: 'A1:M' },
+];
+
+function nomeFonte(sourceKey) {
+  const etapa = sourceKey.match(/^planejamento_etapa_(\d)$/)?.[1];
+  return etapa ? `Planejamento — Etapa ${etapa}` : 'Execução / Saldo Anual';
+}
+
 export default function ConfigAutomacoes() {
   const [equipe, setEquipe] = useState([]);
   const [grupos, setGrupos] = useState([]);
@@ -30,11 +45,20 @@ export default function ConfigAutomacoes() {
     }
     setEquipe(eq || []);
     setGrupos(gr || []);
+    const fontesPorChave = new Map((src || []).map((fonte) => [fonte.source_key, fonte]));
     setFontes(
-      (src || []).map((fonte) => ({
-        ...fonte,
-        url: `https://docs.google.com/spreadsheets/d/${fonte.spreadsheet_id}/edit`,
-      }))
+      FONTES_PADRAO.map((padrao) => {
+        const fonte = fontesPorChave.get(padrao.source_key);
+        return {
+          ...padrao,
+          ...fonte,
+          gid: fonte?.gid ?? padrao.gid,
+          intervalo: fonte?.intervalo || padrao.intervalo,
+          url: fonte?.spreadsheet_id
+            ? `https://docs.google.com/spreadsheets/d/${fonte.spreadsheet_id}/edit`
+            : '',
+        };
+      })
     );
   }
 
@@ -86,10 +110,10 @@ export default function ConfigAutomacoes() {
 
     try {
       const { spreadsheetId } = parseGoogleSheetReference(fonte.url);
-      if (!fonte.gid.trim()) {
+      if (!fonte.gid?.trim()) {
         throw new Error('Informe o gid ou o nome da aba.');
       }
-      if (fonte.gid.length > 100 || /[\u0000-\u001f]/.test(fonte.gid)) {
+      if (fonte.gid.trim().length > 100 || /[\u0000-\u001f]/.test(fonte.gid)) {
         throw new Error('O identificador da aba é inválido.');
       }
       const { error } = await supabase.from('fontes_planilha').upsert({
@@ -100,7 +124,7 @@ export default function ConfigAutomacoes() {
         updated_at: new Date().toISOString(),
       });
       if (error) throw error;
-      setStatusMsg(`✅ Fonte de ${sourceKey} salva. Atualize/importa a aba quando estiver pronta.`);
+      setStatusMsg(`✅ Fonte ${nomeFonte(sourceKey)} salva. Importe a aba quando estiver pronta.`);
       await carregar();
     } catch (error) {
       setStatusMsg(`❌ Erro ao salvar fonte: ${error.message}`);
@@ -197,7 +221,7 @@ export default function ConfigAutomacoes() {
         <div>
           <h3 className="font-bold text-slate-900 text-sm">Fontes das planilhas / intervalos importados</h3>
           <p className="mt-1 text-xs text-slate-600">
-            Atualize o link, o gid ou nome da aba e o intervalo A1 no início de cada ciclo. Para importação direta, a planilha precisa permitir leitura por link e usar os cabeçalhos esperados pelo importador.
+            Configure uma planilha independente para cada etapa. O intervalo padrão do Planejamento é A5:P; a planilha precisa permitir leitura por link e usar os cabeçalhos esperados pelo importador.
           </p>
         </div>
         {fontes.map((fonte) => (
@@ -212,7 +236,7 @@ export default function ConfigAutomacoes() {
             <label className="md:col-span-2 flex flex-col gap-1 font-semibold text-slate-700">
               Origem
               <span className="rounded-lg border border-slate-200 bg-slate-50 p-2">
-                {fonte.source_key === 'planejamento' ? 'Planejamento' : 'Execução / Saldo Anual'}
+                {nomeFonte(fonte.source_key)}
               </span>
             </label>
             <label className="md:col-span-2 flex flex-col gap-1 font-semibold text-slate-700">
@@ -239,7 +263,7 @@ export default function ConfigAutomacoes() {
               <input
                 value={fonte.intervalo}
                 onChange={(e) => editarFonte(fonte.source_key, 'intervalo', e.target.value)}
-                placeholder="Ex.: A1:R ou A2:R500"
+                placeholder="Ex.: A5:P ou A1:M"
                 className="border border-slate-300 p-2 rounded-lg font-normal"
               />
             </label>
@@ -250,9 +274,6 @@ export default function ConfigAutomacoes() {
             </div>
           </form>
         ))}
-        {fontes.length === 0 && (
-          <p className="text-xs text-amber-800">Execute o seed SQL ou a migração para carregar as duas fontes padrão.</p>
-        )}
       </div>
 
       {/* Tabela Grupos */}

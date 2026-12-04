@@ -12,6 +12,11 @@ on conflict (email) do nothing;
 -- 2. Fontes das planilhas anuais (gid numérico ou nome da aba)
 insert into fontes_planilha (source_key, spreadsheet_id, gid, intervalo) values
   ('planejamento', '1A3nMXjihKmZ8GNbTrX4t_BQuTQpGv-AkkUiouEJyDv0', '1415263767', 'A1:R'),
+  ('planejamento_etapa_1', '', '', 'A5:P'),
+  ('planejamento_etapa_2', '', '', 'A5:P'),
+  ('planejamento_etapa_3', '', '', 'A5:P'),
+  ('planejamento_etapa_4', '', '', 'A5:P'),
+  ('planejamento_etapa_5', '', '', 'A5:P'),
   ('execucao', '1b4nIlo6qI07kmDiC3QW5H_IsXZLfQGlLEtKO4_H8rzA', 'Saldo Anual', 'A1:M')
 on conflict (source_key) do nothing;
 

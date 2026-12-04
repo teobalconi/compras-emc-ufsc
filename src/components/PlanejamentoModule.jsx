@@ -3,7 +3,7 @@ import Papa from 'papaparse';
 import { supabase, dispararAutomacaoGitHub } from '../lib/supabase';
 import { parseNumeroBR, formatBRL } from '../lib/utils';
 import { fetchGoogleSheetCsv, parseGoogleSheetCsv } from '../lib/googleSheets';
-import { Calendar, Trash2, Upload, Plus, Search, RefreshCw, Download, Pencil, X } from 'lucide-react';
+import { Calendar, Trash2, Upload, Plus, Search, RefreshCw, Download, Pencil, X, Columns3 } from 'lucide-react';
 
 const CAMPOS_INICIAIS = {
   num_item: '',
@@ -25,6 +25,40 @@ const CAMPOS_INICIAIS = {
   sd: '',
 };
 
+const COLUNAS_PLANEJAMENTO = [
+  { key: 'num_item', label: 'Nº Item', cellClassName: 'font-mono' },
+  { key: 'qtd_total', label: 'Qtd. Total', align: 'right' },
+  { key: 'processo', label: 'Processo', cellClassName: 'whitespace-nowrap' },
+  { key: 'responsavel_pesquisa', label: 'Resp. Pesq.' },
+  { key: 'item_comp', label: 'Comp.', align: 'center' },
+  { key: 'item_excl', label: 'Excl.', align: 'center' },
+  { key: 'dem_excl', label: 'Dem. Excl.', align: 'center' },
+  { key: 'pecul', label: 'Pecul.', align: 'center' },
+  { key: 'cod_siasg', label: 'SIASG', align: 'center' },
+  { key: 'codigo_item', label: 'Cód. Item', cellClassName: 'font-mono whitespace-nowrap' },
+  { key: 'unidade_medida', label: 'Unid.', align: 'center' },
+  { key: 'descricao_resumida', label: 'Descrição Resumida', cellClassName: 'font-medium' },
+  { key: 'especificacao', label: 'Especificação', cellClassName: 'max-w-xs truncate' },
+  { key: 'detalhamento', label: 'Detalhamento', cellClassName: 'max-w-xs truncate' },
+  {
+    key: 'valor_unitario',
+    label: 'Vlr. Unit.',
+    align: 'right',
+    render: (item) => formatBRL(item.valor_unitario),
+    filterValue: (item) => formatBRL(item.valor_unitario),
+  },
+  {
+    key: 'valor_total',
+    label: 'Vlr. Total',
+    align: 'right',
+    cellClassName: 'font-semibold',
+    render: (item) => formatBRL(item.valor_total),
+    filterValue: (item) => formatBRL(item.valor_total),
+  },
+  { key: 'emc_ctc', label: 'EMC/CTC', align: 'right' },
+  { key: 'sd', label: 'SD' },
+];
+
 export default function PlanejamentoModule({ ano, onYearCreated }) {
   const [aba, setAba] = useState('etapa-1'); // 'etapa-1'..'etapa-5' | 'cronograma'
   const [itens, setItens] = useState([]);
@@ -34,6 +68,9 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   const [novoItem, setNovoItem] = useState(CAMPOS_INICIAIS);
   const [editandoId, setEditandoId] = useState(null);
   const [filtroTexto, setFiltroTexto] = useState('');
+  const [filtrosColunas, setFiltrosColunas] = useState({});
+  const [colunasOcultas, setColunasOcultas] = useState([]);
+  const [mostrarColunas, setMostrarColunas] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState('');
 
@@ -42,6 +79,8 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   useEffect(() => {
     setEditandoId(null);
     setNovoItem(CAMPOS_INICIAIS);
+    setFiltroTexto('');
+    setFiltrosColunas({});
     carregarDados();
   }, [aba, ano]);
 
@@ -335,15 +374,15 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
     const { data: fonte, error } = await supabase
       .from('fontes_planilha')
       .select('spreadsheet_id, gid, intervalo')
-      .eq('source_key', 'planejamento')
+      .eq('source_key', `planejamento_etapa_${etapaAtual}`)
       .maybeSingle();
 
     if (error) {
-      setFeedback(`❌ Erro ao carregar a fonte de Planejamento: ${error.message}`);
+      setFeedback(`❌ Erro ao carregar a fonte da Etapa ${etapaAtual}: ${error.message}`);
       return;
     }
-    if (!fonte?.gid) {
-      setFeedback('❌ Configure o link e o gid da aba de Planejamento em Equipe, Grupos & E-mails.');
+    if (!fonte?.spreadsheet_id || !fonte?.gid) {
+      setFeedback(`❌ Configure o link e o gid da planilha da Etapa ${etapaAtual} em Equipe, Grupos & E-mails.`);
       return;
     }
 
@@ -416,11 +455,19 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
     }
   }
 
-  const itensFiltrados = itens.filter((i) =>
-    `${i.num_item} ${i.codigo_item} ${i.descricao_resumida} ${i.especificacao} ${i.processo} ${i.detalhamento}`
+  const colunasVisiveis = COLUNAS_PLANEJAMENTO.filter((coluna) => !colunasOcultas.includes(coluna.key));
+  const filtrosAtivos = Object.entries(filtrosColunas).filter(([, valor]) => valor.trim());
+  const itensFiltrados = itens.filter((i) => {
+    const correspondeBuscaGeral = `${i.num_item} ${i.codigo_item} ${i.descricao_resumida} ${i.especificacao} ${i.processo} ${i.detalhamento}`
       .toLowerCase()
-      .includes(filtroTexto.toLowerCase())
-  );
+      .includes(filtroTexto.toLowerCase());
+    const correspondeFiltrosColuna = filtrosAtivos.every(([campo, valor]) => {
+      const coluna = COLUNAS_PLANEJAMENTO.find((item) => item.key === campo);
+      const valorCampo = coluna?.filterValue ? coluna.filterValue(i) : i[campo];
+      return String(valorCampo ?? '').toLocaleLowerCase('pt-BR').includes(valor.toLocaleLowerCase('pt-BR'));
+    });
+    return correspondeBuscaGeral && correspondeFiltrosColuna;
+  });
 
   const totalEtapa = itensFiltrados.reduce((acc, i) => acc + Number(i.valor_total || 0), 0);
 
@@ -645,7 +692,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                 className="bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                Importar planilha configurada
+                Importar planilha da Etapa {etapaAtual}
               </button>
               <button
                 onClick={exportarCSV}
@@ -660,64 +707,126 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
             </div>
           </div>
 
-          {/* Tabela completa da Etapa (todas as 18 colunas + Ação) */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setMostrarColunas((aberto) => !aberto)}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              aria-expanded={mostrarColunas}
+            >
+              <Columns3 className="h-3.5 w-3.5" />
+              Mostrar/ocultar colunas
+            </button>
+            {Object.values(filtrosColunas).some(Boolean) && (
+              <button
+                type="button"
+                onClick={() => setFiltrosColunas({})}
+                className="text-xs font-medium text-blue-700 hover:text-blue-900"
+              >
+                Limpar filtros por coluna
+              </button>
+            )}
+          </div>
+
+          {mostrarColunas && (
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">Colunas visíveis</span>
+                <button
+                  type="button"
+                  onClick={() => setColunasOcultas([])}
+                  className="text-xs font-medium text-blue-700 hover:text-blue-900"
+                >
+                  Mostrar todas
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
+                {COLUNAS_PLANEJAMENTO.map((coluna) => (
+                  <label key={coluna.key} className="flex items-center gap-2 text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={!colunasOcultas.includes(coluna.key)}
+                      onChange={(e) => {
+                        const colunaVisivel = e.target.checked;
+                        setColunasOcultas((atuais) =>
+                          colunaVisivel
+                            ? atuais.filter((chave) => chave !== coluna.key)
+                            : [...atuais, coluna.key]
+                        );
+                        if (!colunaVisivel) {
+                          setFiltrosColunas((atuais) => {
+                            const novos = { ...atuais };
+                            delete novos[coluna.key];
+                            return novos;
+                          });
+                        }
+                      }}
+                    />
+                    {coluna.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Tabela da Etapa com filtros e colunas configuráveis */}
           <div className="overflow-x-auto bg-white border border-slate-200 rounded-xl shadow-sm">
             <table className="min-w-full text-xs divide-y divide-slate-200">
               <thead className="bg-slate-800 text-white">
                 <tr>
-                  <th className="p-2.5 text-left">Nº Item</th>
-                  <th className="p-2.5 text-right">Qtd. Total</th>
-                  <th className="p-2.5 text-left">Processo</th>
-                  <th className="p-2.5 text-left">Resp. Pesq.</th>
-                  <th className="p-2.5">Comp.</th>
-                  <th className="p-2.5">Excl.</th>
-                  <th className="p-2.5">Dem. Excl.</th>
-                  <th className="p-2.5">Pecul.</th>
-                  <th className="p-2.5">SIASG</th>
-                  <th className="p-2.5 text-left">Cód. Item</th>
-                  <th className="p-2.5">Unid.</th>
-                  <th className="p-2.5 text-left">Descrição Resumida</th>
-                  <th className="p-2.5 text-left">Especificação</th>
-                  <th className="p-2.5 text-left">Detalhamento</th>
-                  <th className="p-2.5 text-right">Vlr. Unit.</th>
-                  <th className="p-2.5 text-right">Vlr. Total</th>
-                  <th className="p-2.5 text-right">EMC/CTC</th>
-                  <th className="p-2.5">SD</th>
+                  {colunasVisiveis.map((coluna) => (
+                    <th
+                      key={coluna.key}
+                      className={`p-2.5 ${coluna.align === 'right' ? 'text-right' : coluna.align === 'center' ? 'text-center' : 'text-left'}`}
+                    >
+                      {coluna.label}
+                    </th>
+                  ))}
                   <th className="p-2.5">Ação</th>
+                </tr>
+                <tr className="bg-slate-700">
+                  {colunasVisiveis.map((coluna) => (
+                    <th key={coluna.key} className="p-1.5">
+                      <input
+                        type="search"
+                        aria-label={`Filtrar coluna ${coluna.label}`}
+                        placeholder={`Filtrar ${coluna.label}`}
+                        value={filtrosColunas[coluna.key] || ''}
+                        onChange={(e) =>
+                          setFiltrosColunas((atuais) => ({ ...atuais, [coluna.key]: e.target.value }))
+                        }
+                        className="w-full min-w-20 rounded border border-slate-500 bg-white px-1.5 py-1 font-normal text-slate-900 placeholder:text-slate-500"
+                      />
+                    </th>
+                  ))}
+                  <th className="p-1.5" aria-label="Ação" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={19} className="p-6 text-center text-slate-500">Carregando itens...</td>
+                    <td colSpan={colunasVisiveis.length + 1} className="p-6 text-center text-slate-500">Carregando itens...</td>
                   </tr>
                 ) : itensFiltrados.length === 0 ? (
                   <tr>
-                    <td colSpan={19} className="p-6 text-center text-slate-500">
-                      Nenhum item cadastrado nesta etapa. Use o formulário acima ou importe o CSV da aba original.
+                    <td colSpan={colunasVisiveis.length + 1} className="p-6 text-center text-slate-500">
+                      {itens.length
+                        ? 'Nenhum item corresponde aos filtros aplicados.'
+                        : 'Nenhum item cadastrado nesta etapa. Use o formulário acima ou importe um CSV ou planilha.'}
                     </td>
                   </tr>
                 ) : (
                   itensFiltrados.map((i) => (
                     <tr key={i.id} className={`hover:bg-slate-50 ${editandoId === i.id ? 'bg-amber-50/70' : ''}`}>
-                      <td className="p-2 font-mono">{i.num_item}</td>
-                      <td className="p-2 text-right">{i.qtd_total}</td>
-                      <td className="p-2 whitespace-nowrap">{i.processo}</td>
-                      <td className="p-2">{i.responsavel_pesquisa}</td>
-                      <td className="p-2 text-center">{i.item_comp}</td>
-                      <td className="p-2 text-center">{i.item_excl}</td>
-                      <td className="p-2 text-center">{i.dem_excl}</td>
-                      <td className="p-2 text-center">{i.pecul}</td>
-                      <td className="p-2 text-center">{i.cod_siasg}</td>
-                      <td className="p-2 font-mono whitespace-nowrap">{i.codigo_item}</td>
-                      <td className="p-2 text-center">{i.unidade_medida}</td>
-                      <td className="p-2 font-medium">{i.descricao_resumida}</td>
-                      <td className="p-2 max-w-xs truncate" title={i.especificacao}>{i.especificacao || '-'}</td>
-                      <td className="p-2 max-w-xs truncate" title={i.detalhamento}>{i.detalhamento || '-'}</td>
-                      <td className="p-2 text-right whitespace-nowrap">{formatBRL(i.valor_unitario)}</td>
-                      <td className="p-2 text-right font-semibold whitespace-nowrap">{formatBRL(i.valor_total)}</td>
-                      <td className="p-2 text-right">{i.emc_ctc}</td>
-                      <td className="p-2">{i.sd}</td>
+                      {colunasVisiveis.map((coluna) => (
+                        <td
+                          key={coluna.key}
+                          className={`p-2 ${coluna.align === 'right' ? 'text-right' : coluna.align === 'center' ? 'text-center' : ''} ${coluna.cellClassName || ''}`}
+                          title={coluna.key === 'especificacao' || coluna.key === 'detalhamento' ? i[coluna.key] : undefined}
+                        >
+                          {coluna.render ? coluna.render(i) : i[coluna.key] ?? '-'}
+                        </td>
+                      ))}
                       <td className="p-2 text-center whitespace-nowrap">
                         <button
                           onClick={() => iniciarEdicao(i)}
