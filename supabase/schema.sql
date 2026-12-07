@@ -13,6 +13,8 @@ create table if not exists equipe (
   ativo boolean default true,
   created_at timestamptz default now()
 );
+create unique index if not exists equipe_email_lower_unique
+  on equipe (lower(email));
 
 -- 2. GRUPOS POR ETAPA (Etapas 1 a 5)
 create table if not exists grupos_etapa (
@@ -186,27 +188,59 @@ group by ano, edital_oficio, setor
 order by fim_vigencia asc;
 
 -- Função SECURITY DEFINER para checar autorização sem causar recursão infinita na tabela equipe
+create or replace function is_equipe_admin()
+returns boolean
+language sql
+security definer
+stable
+set search_path = public, auth
+as $$
+  select lower(coalesce(auth.jwt() ->> 'email', '')) = 'teo.balconi@ufsc.br';
+$$;
+
 create or replace function is_equipe_autorizada()
 returns boolean
 language sql
 security definer
 stable
-set search_path = public
+set search_path = public, auth
 as $$
-  select exists (
+  select is_equipe_admin() or exists (
     select 1
     from public.equipe e
     where lower(e.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
-      and lower(e.email) in (
-        'teo.balconi@ufsc.br',
-        'chefia.emc@contato.ufsc.br',
-        'compras.emc@contato.ufsc.br'
-      )
       and e.ativo = true
   );
 $$;
 
--- Segurança (RLS): Apenas usuários autenticados cuja conta está ativa na tabela 'equipe' podem ler/editar
+create or replace function proteger_proprietario_equipe()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if tg_op = 'DELETE' then
+    if lower(old.email) = 'teo.balconi@ufsc.br' then
+      raise exception 'A conta proprietária não pode ser removida.';
+    end if;
+    return old;
+  end if;
+
+  if lower(old.email) = 'teo.balconi@ufsc.br'
+    and (lower(new.email) <> 'teo.balconi@ufsc.br' or new.ativo is distinct from true) then
+    raise exception 'O e-mail e o acesso da conta proprietária não podem ser alterados.';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_proteger_proprietario_equipe on equipe;
+create trigger trg_proteger_proprietario_equipe
+before update or delete on equipe
+for each row execute function proteger_proprietario_equipe();
+
+-- A equipe ativa pode consultar; somente a conta proprietária pode alterar dados.
 alter table equipe enable row level security;
 alter table grupos_etapa enable row level security;
 alter table cronograma_anual enable row level security;
@@ -221,67 +255,71 @@ drop policy if exists "Equipe: leitura autorizada" on equipe;
 drop policy if exists "Equipe: insercao allowlist" on equipe;
 drop policy if exists "Equipe: atualizacao allowlist" on equipe;
 drop policy if exists "Equipe: exclusao allowlist" on equipe;
+drop policy if exists "equipe_read_active_members" on equipe;
+drop policy if exists "equipe_owner_manage" on equipe;
 create policy "Equipe: leitura autorizada" on equipe
-  for select using (is_equipe_autorizada());
-create policy "Equipe: insercao allowlist" on equipe
-  for insert with check (
-    is_equipe_autorizada()
-    and lower(email) in (
-      'teo.balconi@ufsc.br',
-      'chefia.emc@contato.ufsc.br',
-      'compras.emc@contato.ufsc.br'
+  for select using (
+    is_equipe_admin()
+    or (
+      lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+      and ativo = true
     )
   );
-create policy "Equipe: atualizacao allowlist" on equipe
-  for update using (
-    is_equipe_autorizada()
-    and lower(email) in (
-      'teo.balconi@ufsc.br',
-      'chefia.emc@contato.ufsc.br',
-      'compras.emc@contato.ufsc.br'
-    )
-  ) with check (
-    is_equipe_autorizada()
-    and lower(email) in (
-      'teo.balconi@ufsc.br',
-      'chefia.emc@contato.ufsc.br',
-      'compras.emc@contato.ufsc.br'
-    )
-  );
-create policy "Equipe: exclusao allowlist" on equipe
-  for delete using (
-    is_equipe_autorizada()
-    and lower(email) in (
-      'teo.balconi@ufsc.br',
-      'chefia.emc@contato.ufsc.br',
-      'compras.emc@contato.ufsc.br'
-    )
-  );
+create policy "equipe_owner_manage" on equipe
+  for all using (is_equipe_admin()) with check (is_equipe_admin());
 
 drop policy if exists "Acesso grupos" on grupos_etapa;
+drop policy if exists "members_read_groups" on grupos_etapa;
+drop policy if exists "owner_manage_groups" on grupos_etapa;
 create policy "Acesso grupos" on grupos_etapa
-  for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
+  for select using (is_equipe_autorizada());
+create policy "owner_manage_groups" on grupos_etapa
+  for all using (is_equipe_admin()) with check (is_equipe_admin());
 
 drop policy if exists "Acesso cronograma" on cronograma_anual;
+drop policy if exists "members_read_schedule" on cronograma_anual;
+drop policy if exists "owner_manage_schedule" on cronograma_anual;
 create policy "Acesso cronograma" on cronograma_anual
-  for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
+  for select using (is_equipe_autorizada());
+create policy "owner_manage_schedule" on cronograma_anual
+  for all using (is_equipe_admin()) with check (is_equipe_admin());
 
 drop policy if exists "Acesso planejamento" on planejamento_itens;
+drop policy if exists "members_read_planning" on planejamento_itens;
+drop policy if exists "owner_manage_planning" on planejamento_itens;
 create policy "Acesso planejamento" on planejamento_itens
-  for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
+  for select using (is_equipe_autorizada());
+create policy "owner_manage_planning" on planejamento_itens
+  for all using (is_equipe_admin()) with check (is_equipe_admin());
 
 drop policy if exists "Acesso processos planejamento" on planejamento_processos;
+drop policy if exists "members_read_planning_processes" on planejamento_processos;
+drop policy if exists "owner_manage_planning_processes" on planejamento_processos;
 create policy "Acesso processos planejamento" on planejamento_processos
-  for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
+  for select using (is_equipe_autorizada());
+create policy "owner_manage_planning_processes" on planejamento_processos
+  for all using (is_equipe_admin()) with check (is_equipe_admin());
 
 drop policy if exists "Acesso saldo" on saldo_anual;
+drop policy if exists "members_read_balance" on saldo_anual;
+drop policy if exists "owner_manage_balance" on saldo_anual;
 create policy "Acesso saldo" on saldo_anual
-  for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
+  for select using (is_equipe_autorizada());
+create policy "owner_manage_balance" on saldo_anual
+  for all using (is_equipe_admin()) with check (is_equipe_admin());
 
 drop policy if exists "Acesso execucao" on execucao_pedidos;
+drop policy if exists "members_read_orders" on execucao_pedidos;
+drop policy if exists "owner_manage_orders" on execucao_pedidos;
 create policy "Acesso execucao" on execucao_pedidos
-  for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
+  for select using (is_equipe_autorizada());
+create policy "owner_manage_orders" on execucao_pedidos
+  for all using (is_equipe_admin()) with check (is_equipe_admin());
 
 drop policy if exists "Acesso fontes planilha" on fontes_planilha;
+drop policy if exists "members_read_sheet_sources" on fontes_planilha;
+drop policy if exists "owner_manage_sheet_sources" on fontes_planilha;
 create policy "Acesso fontes planilha" on fontes_planilha
-  for all using (is_equipe_autorizada()) with check (is_equipe_autorizada());
+  for select using (is_equipe_autorizada());
+create policy "owner_manage_sheet_sources" on fontes_planilha
+  for all using (is_equipe_admin()) with check (is_equipe_admin());

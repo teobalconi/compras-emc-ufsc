@@ -8,7 +8,7 @@ Aplicação React/Vite que unifica Planejamento e Execução em um único sistem
 - Dados isolados por ano. O cronograma pode ser copiado para o ano seguinte e todas as suas datas, atividades, responsáveis e duração podem ser atualizadas.
 - Fontes Google Sheets independentes e configuráveis para cada etapa do Planejamento, além da fonte de Execução. Cada etapa aceita seu próprio link, gid ou nome da aba e intervalo A1.
 - Saldo anual, atas vigentes e pedidos/empenhos com recálculo de saldo no banco.
-- Acesso por link mágico de e-mail e autorização baseada na tabela `equipe`.
+- Acesso por e-mail e senha, com link de primeiro acesso e recuperação de senha por e-mail. A equipe ativa pode consultar e filtrar os dados; somente `teo.balconi@ufsc.br` é administrador e proprietário.
 - E-mails automáticos por GitHub Actions: alerta diário de início, alerta de término em 7 dias, resumo mensal das atividades que começam no mês, resumo mensal de atas com saldo que vencem no mês e alerta de vencimento em exatamente 30 dias.
 - Integração com Google Agenda: cria um evento de período e um evento de término por atividade, evitando duplicatas. A prévia de remoção de eventos com "CRONOGRAMA" não apaga nada; a exclusão de todos os eventos do ano atual exige confirmação no app e a palavra `APAGAR` em disparos manuais do GitHub Actions.
 - Acionamento manual seguro via Supabase Edge Function. O token do GitHub fica no Supabase e não é incluído no JavaScript público.
@@ -19,13 +19,15 @@ Aplicação React/Vite que unifica Planejamento e Execução em um único sistem
 
 1. Crie um projeto no [Supabase](https://supabase.com).
 2. Em um banco novo, execute `supabase/schema.sql` e depois `supabase/seed.sql` no **SQL Editor**.
-3. Para atualizar um banco já existente, faça backup e execute as migrações em `supabase/migrations/` na ordem dos nomes. `20261130_annual_sources_access.sql` cria os campos anuais e aplica a lista autorizada; `20261204_per_stage_planning_sources.sql` habilita uma fonte por etapa; `20261205_emc_ctc_interval.sql` adiciona o intervalo da coluna EMC/CTC. Se as migrações anteriores já foram aplicadas, execute somente a nova.
+3. Para atualizar um banco já existente, faça backup e execute as migrações em `supabase/migrations/` na ordem dos nomes. `20261130_annual_sources_access.sql` cria os campos anuais; `20261204_per_stage_planning_sources.sql` habilita uma fonte por etapa; `20261205_emc_ctc_interval.sql` adiciona o intervalo EMC/CTC; `20261205_owner_managed_team_access.sql` habilita a equipe gerenciável e restringe todas as alterações à conta proprietária. Se as migrações anteriores já foram aplicadas, execute somente as que ainda faltam.
 4. Em **Authentication > Providers**, habilite o provedor de e-mail.
 5. Em **Authentication > URL Configuration**, configure:
    - Site URL: `https://teobalconi.github.io/compras-emc-ufsc/`
-   - Redirect URLs: `https://teobalconi.github.io/compras-emc-ufsc/` e `http://localhost:5173/`
+   - Redirect URLs: `https://teobalconi.github.io/compras-emc-ufsc/**` e `http://localhost:5173/**` (os links de convite e redefinição acrescentam parâmetros à URL).
 
-O acesso é validado no frontend e por políticas RLS no banco. A lista fixa é `teo.balconi@ufsc.br`, `chefia.emc@contato.ufsc.br` e `compras.emc@contato.ufsc.br`; adicionar outra pessoa pela interface não é permitido.
+O acesso é concedido aos endereços ativos em `equipe`. A conta `teo.balconi@ufsc.br` é proprietária e não pode ser desativada ou removida. Outros membros podem consultar e aplicar filtros; as políticas RLS também bloqueiam alterações no banco para qualquer conta que não seja a proprietária.
+
+Na tela de acesso, membros existentes podem entrar com senha, pedir o link de primeiro acesso ou redefinir a senha. Para um novo membro: adicione-o em **Equipe, Grupos & E-mails**, depois use **Enviar link de primeiro acesso** na linha correspondente. O link recebido permite definir a senha. Ao editar o e-mail de um membro, envie um novo link para o endereço atualizado.
 
 ### 2. Cadastre os secrets do GitHub Actions
 
@@ -53,7 +55,7 @@ Nunca use a chave `service_role`, a senha SMTP ou a chave privada Google como va
 
 ### 3. Configure as funções protegidas do Supabase
 
-O botão de automação chama uma Edge Function que verifica a sessão e a participação ativa na equipe antes de despachar um workflow. O token do GitHub precisa ficar como secret **do Supabase**, não no navegador.
+Os botões de automação e convite chamam Edge Functions que verificam a sessão e a conta proprietária. O token do GitHub precisa ficar como secret **do Supabase**, não no navegador.
 
 1. Crie um Fine-grained Personal Access Token no GitHub para `teobalconi/compras-emc-ufsc`, com permissão **Actions: Read and write**.
 2. Na raiz do projeto, crie localmente o arquivo `.env.functions` com:
@@ -71,6 +73,7 @@ O botão de automação chama uma Edge Function que verifica a sessão e a parti
    npx.cmd supabase secrets set --env-file .env.functions
    npx.cmd supabase functions deploy trigger-automation
    npx.cmd supabase functions deploy import-google-sheet
+   npx.cmd supabase functions deploy invite-team-member
    ```
 
    O `SEU_PROJECT_REF` aparece na URL do projeto ou em **Project Settings > General**.

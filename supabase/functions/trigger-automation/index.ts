@@ -18,6 +18,7 @@ const allowedCommands = new Set([
   'agenda-limpar-cronograma',
   'agenda-limpar-ano',
 ]);
+const adminEmail = 'teo.balconi@ufsc.br';
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -62,6 +63,9 @@ Deno.serve(async (request) => {
   const email = userData.user?.email;
   if (userError || !email) {
     return jsonResponse({ error: 'Sessão inválida ou expirada.' }, 401);
+  }
+  if (email.trim().toLowerCase() !== adminEmail) {
+    return jsonResponse({ error: 'Somente a conta proprietária pode acionar automações.' }, 403);
   }
 
   const { data: member, error: memberError } = await adminClient

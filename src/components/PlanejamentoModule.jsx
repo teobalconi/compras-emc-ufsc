@@ -94,7 +94,7 @@ function parseValorEmcCtc(valor) {
   return numero;
 }
 
-export default function PlanejamentoModule({ ano, onYearCreated }) {
+export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false }) {
   const [aba, setAba] = useState('etapa-1'); // 'etapa-1'..'etapa-5' | 'cronograma'
   const [itens, setItens] = useState([]);
   const [processos, setProcessos] = useState([]);
@@ -180,6 +180,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
 
   async function salvarItem(e) {
     e.preventDefault();
+    if (!isAdmin) return;
     const payload = {
       ...novoItem,
       ano,
@@ -205,6 +206,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   async function criarCronogramaProximoAno() {
+    if (!isAdmin) return;
     const novoAno = Number(ano) + 1;
     const { data: existente, error: erroBusca } = await supabase
       .from('cronograma_anual')
@@ -338,6 +340,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
 
   async function salvarGrupoEtapa(e, grupo) {
     e.preventDefault();
+    if (!isAdmin) return;
     const rascunho = rascunhosGrupos[grupo.id] || {
       grupo: grupo.grupo,
       descricao: grupo.descricao || '',
@@ -376,6 +379,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   async function excluirItem(id) {
+    if (!isAdmin) return;
     if (!confirm('Remover este item do planejamento?')) return;
     const { error } = await supabase.from('planejamento_itens').delete().eq('id', id);
     if (error) {
@@ -387,6 +391,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   async function atualizarCampoCronograma(id, campo, valor) {
+    if (!isAdmin) return;
     const valorAtualizado = campo.startsWith('data_') ? valor || null : valor;
     const { error } = await supabase
       .from('cronograma_anual')
@@ -448,6 +453,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   async function importarRegistros(importacao, origem) {
+    if (!isAdmin) return;
     const { tipo, registros } = importacao;
     if (!registros.length) {
       setFeedback('❌ Nenhuma linha válida encontrada no intervalo configurado.');
@@ -479,6 +485,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   async function excluirProcesso(id) {
+    if (!isAdmin) return;
     if (!confirm('Excluir este processo do acompanhamento da etapa?')) return;
     const { error } = await supabase.from('planejamento_processos').delete().eq('id', id);
     if (error) {
@@ -489,6 +496,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   async function importarCSV(e) {
+    if (!isAdmin) return;
     const file = e.target.files?.[0];
     if (!file || !etapaAtual) return;
 
@@ -502,6 +510,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   async function importarFontePlanilha() {
+    if (!isAdmin) return;
     if (!etapaAtual) return;
     setFeedback('Lendo a planilha configurada...');
     const { data: fonte, error } = await supabase
@@ -531,6 +540,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   async function importarEmcCtcFonte() {
+    if (!isAdmin) return;
     if (!etapaAtual || importandoEmcCtc) return;
     setImportandoEmcCtc(true);
     setFeedback(`Lendo os dados EMC/CTC da Etapa ${etapaAtual}...`);
@@ -666,6 +676,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   async function limparEtapaAtual() {
+    if (!isAdmin) return;
     if (!etapaAtual || limpandoEtapa) return;
     setLimpandoEtapa(true);
 
@@ -777,6 +788,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
   }
 
   async function acionarAgenda(comando) {
+    if (!isAdmin) return;
     if (
       comando === 'agenda-limpar-ano' &&
       !window.confirm(
@@ -889,7 +901,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                 Grupos habilitados na Etapa {etapaAtual}:
               </strong>
               <div className="flex shrink-0 items-center gap-2">
-                {editandoGrupos ? (
+                {editandoGrupos && isAdmin ? (
                   <button
                     type="button"
                     onClick={cancelarEdicaoGrupos}
@@ -898,6 +910,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                     Cancelar edição
                   </button>
                 ) : (
+                  isAdmin &&
                   secoesAbertas.grupos &&
                   grupos.length > 0 && (
                     <button
@@ -927,7 +940,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
               </div>
             </div>
             {secoesAbertas.grupos &&
-              (editandoGrupos ? (
+              (editandoGrupos && isAdmin ? (
                 <div className="mt-3 space-y-2">
                   {grupos.map((grupo) => {
                     const rascunho = rascunhosGrupos[grupo.id] || {
@@ -984,6 +997,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
           </div>
 
           {/* Formulário completo com todos os 18 campos padronizados */}
+          {isAdmin && (
           <div>
             <button
               type="button"
@@ -1017,7 +1031,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                   Cancelar
                 </button>
               </div>
-            )}
+              )}
             <input
               placeholder="Nº Item (ex: 0010)"
               value={novoItem.num_item}
@@ -1144,6 +1158,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
               </form>
             )}
           </div>
+          )}
 
           {/* Barra de busca, importação/exportação CSV e totalizador */}
           <div className="flex flex-wrap justify-between items-center gap-4">
@@ -1158,6 +1173,8 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
+              {isAdmin && (
+                <>
               <label className="cursor-pointer bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5">
                 <Upload className="w-3.5 h-3.5" />
                 Importar CSV
@@ -1194,6 +1211,8 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                 <Trash2 className={`w-3.5 h-3.5 ${limpandoEtapa ? 'animate-pulse' : ''}`} />
                 {limpandoEtapa ? 'Limpando etapa...' : `Limpar dados da Etapa ${etapaAtual}`}
               </button>
+                </>
+              )}
               <div className="bg-slate-900 text-white px-3.5 py-2 rounded-lg text-xs font-semibold">
                 Total Etapa {etapaAtual} ({itensFiltrados.length} itens): {formatBRL(totalEtapa)}
               </div>
@@ -1306,7 +1325,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                       {coluna.label}
                     </th>
                   ))}
-                  <th className="p-2.5">Ação</th>
+                  {isAdmin && <th className="p-2.5">Ação</th>}
                 </tr>
                 <tr className="bg-slate-700">
                   {colunasVisiveis.map((coluna) => (
@@ -1323,17 +1342,17 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                       />
                     </th>
                   ))}
-                  <th className="p-1.5" aria-label="Ação" />
+                  {isAdmin && <th className="p-1.5" aria-label="Ação" />}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={colunasVisiveis.length + 1} className="p-6 text-center text-slate-500">Carregando itens...</td>
+                    <td colSpan={colunasVisiveis.length + (isAdmin ? 1 : 0)} className="p-6 text-center text-slate-500">Carregando itens...</td>
                   </tr>
                 ) : itensFiltrados.length === 0 ? (
                   <tr>
-                    <td colSpan={colunasVisiveis.length + 1} className="p-6 text-center text-slate-500">
+                    <td colSpan={colunasVisiveis.length + (isAdmin ? 1 : 0)} className="p-6 text-center text-slate-500">
                       {itens.length
                         ? 'Nenhum item corresponde aos filtros aplicados.'
                         : 'Nenhum item cadastrado nesta etapa. Use o formulário acima ou importe um CSV ou planilha.'}
@@ -1351,22 +1370,24 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                           {coluna.render ? coluna.render(i) : i[coluna.key] ?? '-'}
                         </td>
                       ))}
-                      <td className="p-2 text-center whitespace-nowrap">
-                        <button
-                          onClick={() => iniciarEdicao(i)}
-                          className="text-blue-600 hover:text-blue-800 p-1"
-                          title="Editar item"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => excluirItem(i.id)}
-                          className="text-red-600 hover:text-red-800 p-1"
-                          title="Excluir item"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
+                      {isAdmin && (
+                        <td className="p-2 text-center whitespace-nowrap">
+                          <button
+                            onClick={() => iniciarEdicao(i)}
+                            className="text-blue-600 hover:text-blue-800 p-1"
+                            title="Editar item"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => excluirItem(i.id)}
+                            className="text-red-600 hover:text-red-800 p-1"
+                            title="Excluir item"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -1402,7 +1423,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                   <th className="p-2.5 text-left">Pesquisa de Preço</th>
                   <th className="p-2.5 text-left">Grupo</th>
                   <th className="p-2.5 text-left">SD</th>
-                  <th className="p-2.5">Ação</th>
+                  {isAdmin && <th className="p-2.5">Ação</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1413,20 +1434,22 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                       <td className="p-2">{processo.pesquisa_preco || '-'}</td>
                       <td className="p-2">{processo.grupo || '-'}</td>
                       <td className="p-2">{processo.sd || '-'}</td>
-                      <td className="p-2 text-center">
-                        <button
-                          onClick={() => excluirProcesso(processo.id)}
-                          className="text-red-600 hover:text-red-800 p-1"
-                          title="Excluir processo"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
+                      {isAdmin && (
+                        <td className="p-2 text-center">
+                          <button
+                            onClick={() => excluirProcesso(processo.id)}
+                            className="text-red-600 hover:text-red-800 p-1"
+                            title="Excluir processo"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={5} className="p-4 text-center text-slate-500">
+                    <td colSpan={isAdmin ? 5 : 4} className="p-4 text-center text-slate-500">
                       Nenhum processo importado para esta etapa.
                     </td>
                   </tr>
@@ -1439,6 +1462,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
       ) : (
         /* Sub-aba Cronograma Anual + Botões Google Agenda */
         <div className="space-y-4">
+          {isAdmin && (
           <div className="flex flex-wrap gap-2">
             <button
               onClick={criarCronogramaProximoAno}
@@ -1469,6 +1493,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
               Apagar Todos Eventos do Ano Atual
             </button>
           </div>
+          )}
 
           <div className="overflow-x-auto bg-white border border-slate-200 rounded-xl shadow-sm">
             <table className="min-w-full text-xs divide-y divide-slate-200">
@@ -1489,6 +1514,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                     <td className="p-2.5">
                       <input
                         defaultValue={c.atividade}
+                        readOnly={!isAdmin}
                         onBlur={(e) => {
                           if (e.target.value !== c.atividade) atualizarCampoCronograma(c.id, 'atividade', e.target.value);
                         }}
@@ -1499,6 +1525,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                     <td className="p-2.5 text-center">
                       <input
                         defaultValue={c.responsavel}
+                        readOnly={!isAdmin}
                         onBlur={(e) => {
                           if (e.target.value !== c.responsavel) atualizarCampoCronograma(c.id, 'responsavel', e.target.value);
                         }}
@@ -1511,6 +1538,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                         type="number"
                         min="0"
                         defaultValue={c.dias_uteis}
+                        readOnly={!isAdmin}
                         onBlur={(e) => {
                           if (Number(e.target.value) !== c.dias_uteis) atualizarCampoCronograma(c.id, 'dias_uteis', Number(e.target.value));
                         }}
@@ -1522,6 +1550,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                       <input
                         type="date"
                         value={c.data_inicio || ''}
+                        disabled={!isAdmin}
                         onChange={(e) => atualizarCampoCronograma(c.id, 'data_inicio', e.target.value)}
                         className="border border-slate-300 rounded px-2 py-1 text-xs"
                       />
@@ -1530,6 +1559,7 @@ export default function PlanejamentoModule({ ano, onYearCreated }) {
                       <input
                         type="date"
                         value={c.data_fim || ''}
+                        disabled={!isAdmin}
                         onChange={(e) => atualizarCampoCronograma(c.id, 'data_fim', e.target.value)}
                         className="border border-slate-300 rounded px-2 py-1 text-xs"
                       />

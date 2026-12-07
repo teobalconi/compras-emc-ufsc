@@ -5,11 +5,15 @@ import ExecucaoModule from './components/ExecucaoModule';
 import ConfigAutomacoes from './components/ConfigAutomacoes';
 import { ClipboardList, PackageCheck, Settings, LogOut, ShieldCheck, AlertTriangle } from 'lucide-react';
 
-const EMAILS_AUTORIZADOS = new Set([
-  'teo.balconi@ufsc.br',
-  'chefia.emc@contato.ufsc.br',
-  'compras.emc@contato.ufsc.br',
-]);
+const EMAIL_ADMINISTRADOR = 'teo.balconi@ufsc.br';
+
+function urlDeAutenticacao(parametro) {
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set(parametro, '1');
+  return url.toString();
+}
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -17,6 +21,14 @@ export default function App() {
   const [authStatus, setAuthStatus] = useState('checking'); // 'checking' | 'authorized' | 'unauthorized' | 'error'
   const [authError, setAuthError] = useState('');
   const [email, setEmail] = useState('');
+  const [senha, setSenha] = useState('');
+  const [confirmacaoSenha, setConfirmacaoSenha] = useState('');
+  const [fluxoSenha, setFluxoSenha] = useState(() => {
+    const parametros = new URLSearchParams(window.location.search);
+    if (parametros.get('firstAccess') === '1') return 'first-access';
+    if (parametros.get('resetPassword') === '1') return 'reset-password';
+    return null;
+  });
   const [modulo, setModulo] = useState('planejamento'); // 'planejamento' | 'execucao' | 'config'
   const [msgLogin, setMsgLogin] = useState('');
   const [erroLogin, setErroLogin] = useState(false);
@@ -44,8 +56,9 @@ export default function App() {
       setSession(data.session);
       setLoadingAuth(false);
     });
-    const { data: listener } = supabase.auth.onAuthStateChange((_e, s) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((evento, s) => {
       setSession(s);
+      if (evento === 'PASSWORD_RECOVERY') setFluxoSenha('reset-password');
     });
     return () => listener.subscription.unsubscribe();
   }, []);
@@ -88,28 +101,100 @@ export default function App() {
     };
   }, [session?.user?.email]);
 
+  useEffect(() => {
+    if (session?.user?.email?.trim().toLowerCase() !== EMAIL_ADMINISTRADOR) {
+      setModulo('planejamento');
+    }
+  }, [session?.user?.email]);
+
   async function loginMagicLink(e) {
     e.preventDefault();
     if (!supabase) return;
     setErroLogin(false);
-    if (!EMAILS_AUTORIZADOS.has(email.trim().toLowerCase())) {
+    if (!email.trim()) {
       setErroLogin(true);
-      setMsgLogin('Acesso restrito aos três e-mails autorizados pela EMC.');
+      setMsgLogin('Informe seu e-mail para receber o link de primeiro acesso.');
       return;
     }
-    setMsgLogin('Enviando link de acesso...');
+    setMsgLogin('Enviando link para primeiro acesso...');
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
       options: {
-        emailRedirectTo: window.location.origin + window.location.pathname,
+        shouldCreateUser: false,
+        emailRedirectTo: urlDeAutenticacao('firstAccess'),
       },
     });
     if (error) {
       setErroLogin(true);
       setMsgLogin(`Erro ao enviar link: ${error.message}`);
     } else {
-      setMsgLogin('Link de acesso enviado! Verifique sua caixa de entrada (inclusive spam).');
+      setMsgLogin('Link enviado. Após abrir, você poderá criar sua senha de acesso.');
     }
+  }
+
+  async function loginComSenha(e) {
+    e.preventDefault();
+    if (!supabase) return;
+    setErroLogin(false);
+    setMsgLogin('Validando acesso...');
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password: senha,
+    });
+    if (error) {
+      setErroLogin(true);
+      setMsgLogin(`Não foi possível entrar: ${error.message}`);
+    } else {
+      setMsgLogin('');
+    }
+  }
+
+  async function enviarLinkRedefinicao() {
+    if (!supabase || !email.trim()) {
+      setErroLogin(true);
+      setMsgLogin('Informe seu e-mail para receber o link de redefinição.');
+      return;
+    }
+    setErroLogin(false);
+    setMsgLogin('Enviando link para redefinir a senha...');
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: urlDeAutenticacao('resetPassword'),
+    });
+    if (error) {
+      setErroLogin(true);
+      setMsgLogin(`Erro ao enviar link: ${error.message}`);
+    } else {
+      setMsgLogin('Se o e-mail estiver cadastrado, você receberá um link para redefinir a senha.');
+    }
+  }
+
+  async function salvarNovaSenha(e) {
+    e.preventDefault();
+    if (!supabase) return;
+    if (senha.length < 8) {
+      setErroLogin(true);
+      setMsgLogin('A senha deve ter pelo menos 8 caracteres.');
+      return;
+    }
+    if (senha !== confirmacaoSenha) {
+      setErroLogin(true);
+      setMsgLogin('As senhas não coincidem.');
+      return;
+    }
+
+    setErroLogin(false);
+    setMsgLogin('Atualizando senha...');
+    const { error } = await supabase.auth.updateUser({ password: senha });
+    if (error) {
+      setErroLogin(true);
+      setMsgLogin(`Erro ao atualizar senha: ${error.message}`);
+      return;
+    }
+    window.history.replaceState({}, document.title, window.location.pathname);
+    setFluxoSenha(null);
+    setSenha('');
+    setConfirmacaoSenha('');
+    setMsgLogin('');
   }
 
   if (!isSupabaseConfigured) {
@@ -145,14 +230,13 @@ export default function App() {
   if (!session) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <form onSubmit={loginMagicLink} className="bg-white p-7 rounded-2xl shadow-lg border border-slate-200 w-full max-w-md space-y-4">
+        <form onSubmit={loginComSenha} className="bg-white p-7 rounded-2xl shadow-lg border border-slate-200 w-full max-w-md space-y-4">
           <div className="flex items-center gap-2 text-blue-700">
             <ShieldCheck className="w-6 h-6" />
             <h1 className="text-lg font-bold text-slate-900">Compras EMC - UFSC</h1>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Sistema integrado de <strong>Planejamento</strong> e <strong>Execução</strong>.
-            O acesso é restrito aos três e-mails autorizados da EMC.
+            Acesse com sua conta de equipe. No primeiro acesso, use o link enviado ao seu e-mail para criar uma senha.
           </p>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">E-mail institucional</label>
@@ -165,12 +249,40 @@ export default function App() {
               required
             />
           </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Senha</label>
+            <input
+              type="password"
+              autoComplete="current-password"
+              placeholder="Sua senha"
+              value={senha}
+              onChange={(e) => setSenha(e.target.value)}
+              className="w-full border border-slate-300 p-2.5 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 outline-none"
+              required
+            />
+          </div>
           <button
             type="submit"
             className="w-full bg-blue-700 hover:bg-blue-800 text-white py-2.5 rounded-lg font-semibold text-sm transition"
           >
-            Receber Link de Acesso por E-mail
+            Entrar
           </button>
+          <div className="flex flex-col gap-2 border-t border-slate-200 pt-3">
+            <button
+              type="button"
+              onClick={loginMagicLink}
+              className="text-left text-xs font-semibold text-blue-700 hover:text-blue-900"
+            >
+              Primeiro acesso? Receber link por e-mail
+            </button>
+            <button
+              type="button"
+              onClick={enviarLinkRedefinicao}
+              className="text-left text-xs font-semibold text-slate-600 hover:text-slate-900"
+            >
+              Esqueci minha senha
+            </button>
+          </div>
           {msgLogin && (
             <p className={`text-xs p-2.5 rounded-lg ${erroLogin ? 'bg-red-50 text-red-700' : 'bg-blue-50 text-blue-800'}`}>
               {msgLogin}
@@ -202,7 +314,7 @@ export default function App() {
           <p className="text-xs text-slate-600 leading-relaxed">
             {authStatus === 'error'
               ? `Não foi possível consultar a tabela equipe no Supabase: ${authError}`
-              : `O e-mail ${session.user.email} não está entre os três endereços autorizados para este sistema.`}
+              : `O e-mail ${session.user.email} não está cadastrado como membro ativo da equipe.`}
           </p>
           <button
             onClick={() => supabase.auth.signOut()}
@@ -216,13 +328,69 @@ export default function App() {
     );
   }
 
+  if (fluxoSenha) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+        <form
+          onSubmit={salvarNovaSenha}
+          className="bg-white p-7 rounded-2xl shadow-lg border border-slate-200 w-full max-w-md space-y-4"
+        >
+          <div className="flex items-center gap-2 text-blue-700">
+            <ShieldCheck className="w-6 h-6" />
+            <h1 className="text-lg font-bold text-slate-900">
+              {fluxoSenha === 'first-access' ? 'Defina sua senha' : 'Redefina sua senha'}
+            </h1>
+          </div>
+          <p className="text-xs text-slate-600">
+            Conta: <strong>{session.user.email}</strong>. Use pelo menos 8 caracteres.
+          </p>
+          <input
+            type="password"
+            autoComplete="new-password"
+            placeholder="Nova senha"
+            value={senha}
+            onChange={(e) => setSenha(e.target.value)}
+            className="w-full border border-slate-300 p-2.5 rounded-lg text-sm"
+            minLength={8}
+            required
+          />
+          <input
+            type="password"
+            autoComplete="new-password"
+            placeholder="Confirme a nova senha"
+            value={confirmacaoSenha}
+            onChange={(e) => setConfirmacaoSenha(e.target.value)}
+            className="w-full border border-slate-300 p-2.5 rounded-lg text-sm"
+            minLength={8}
+            required
+          />
+          <button
+            type="submit"
+            className="w-full bg-blue-700 hover:bg-blue-800 text-white py-2.5 rounded-lg font-semibold text-sm"
+          >
+            Salvar senha
+          </button>
+          {msgLogin && (
+            <p className={`text-xs p-2.5 rounded-lg ${erroLogin ? 'bg-red-50 text-red-700' : 'bg-blue-50 text-blue-800'}`}>
+              {msgLogin}
+            </p>
+          )}
+        </form>
+      </div>
+    );
+  }
+
+  const isAdmin = session.user.email?.trim().toLowerCase() === EMAIL_ADMINISTRADOR;
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
       <header className="bg-slate-900 text-white px-6 py-4 shadow">
         <div className="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-4">
           <div>
             <h1 className="font-bold text-base tracking-tight">Compras EMC | Planejamento & Execução</h1>
-            <p className="text-xs text-slate-400">Usuário autenticado: {session.user.email}</p>
+            <p className="text-xs text-slate-400">
+              Usuário: {session.user.email} · {isAdmin ? 'Administrador' : 'Consulta e filtros'}
+            </p>
           </div>
           <nav className="flex flex-wrap items-center gap-2 text-xs">
             <label className="flex items-center gap-2 rounded-lg bg-slate-800 px-3 py-2 text-slate-200">
@@ -259,15 +427,17 @@ export default function App() {
               <PackageCheck className="w-4 h-4" />
               Execução & Saldos
             </button>
-            <button
-              onClick={() => setModulo('config')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-medium transition ${
-                modulo === 'config' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-              }`}
-            >
-              <Settings className="w-4 h-4" />
-              Equipe, Grupos & E-mails
-            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setModulo('config')}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-medium transition ${
+                  modulo === 'config' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
+              >
+                <Settings className="w-4 h-4" />
+                Equipe, Grupos & E-mails
+              </button>
+            )}
             <button
               onClick={() => supabase.auth.signOut()}
               className="flex items-center gap-1 px-3 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white font-medium transition"
@@ -281,9 +451,9 @@ export default function App() {
       </header>
 
       <main className="max-w-7xl w-full mx-auto p-6 flex-1">
-        {modulo === 'planejamento' && <PlanejamentoModule ano={ano} onYearCreated={setAno} />}
-        {modulo === 'execucao' && <ExecucaoModule ano={ano} />}
-        {modulo === 'config' && <ConfigAutomacoes />}
+        {modulo === 'planejamento' && <PlanejamentoModule ano={ano} onYearCreated={setAno} isAdmin={isAdmin} />}
+        {modulo === 'execucao' && <ExecucaoModule ano={ano} isAdmin={isAdmin} />}
+        {modulo === 'config' && isAdmin && <ConfigAutomacoes />}
       </main>
     </div>
   );

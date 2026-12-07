@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase, dispararAutomacaoGitHub } from '../lib/supabase';
 import { parseGoogleSheetReference } from '../lib/googleSheets';
-import { Mail, Plus, Trash2 } from 'lucide-react';
+import { Mail, Plus, Trash2, Pencil, X, Send } from 'lucide-react';
 
 const FONTES_PADRAO = [
   ...[1, 2, 3, 4, 5].map((etapa) => ({
@@ -13,18 +13,23 @@ const FONTES_PADRAO = [
   })),
   { source_key: 'execucao', spreadsheet_id: '', gid: '', intervalo: 'A1:M', intervalo_emc_ctc: '' },
 ];
+const NOVO_MEMBRO = { nome: '', email: '', etapas: '', responsavel: '', ativo: true };
+const EMAIL_ADMINISTRADOR = 'teo.balconi@ufsc.br';
 
 function nomeFonte(sourceKey) {
   const etapa = sourceKey.match(/^planejamento_etapa_(\d)$/)?.[1];
   return etapa ? `Planejamento — Etapa ${etapa}` : 'Execução / Saldo Anual';
 }
 
-export default function ConfigAutomacoes() {
+export default function ConfigAutomacoes({ isAdmin = false }) {
   const [equipe, setEquipe] = useState([]);
   const [grupos, setGrupos] = useState([]);
   const [fontes, setFontes] = useState([]);
   const [statusMsg, setStatusMsg] = useState('');
   const [novoGrupo, setNovoGrupo] = useState({ etapa: 1, grupo: '', descricao: '' });
+  const [novoMembro, setNovoMembro] = useState(NOVO_MEMBRO);
+  const [membroEditandoId, setMembroEditandoId] = useState(null);
+  const [rascunhoMembro, setRascunhoMembro] = useState(NOVO_MEMBRO);
 
   useEffect(() => {
     carregar();
@@ -65,6 +70,7 @@ export default function ConfigAutomacoes() {
   }
 
   async function executar(comando, teste = false) {
+    if (!isAdmin) return;
     setStatusMsg('Disparando automação no GitHub Actions...');
     try {
       await dispararAutomacaoGitHub(comando, teste);
@@ -74,13 +80,109 @@ export default function ConfigAutomacoes() {
     }
   }
 
-  async function alternarAtivo(membro) {
-    const { error } = await supabase.from('equipe').update({ ativo: !membro.ativo }).eq('id', membro.id);
-    if (error) return alert(error.message);
-    carregar();
+  async function adicionarMembro(e) {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const membro = { ...novoMembro, email: novoMembro.email.trim().toLowerCase() };
+    if (!membro.nome.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(membro.email)) {
+      setStatusMsg('❌ Informe nome e um e-mail válido.');
+      return;
+    }
+    const { error } = await supabase.from('equipe').insert([membro]);
+    if (error) {
+      setStatusMsg(`❌ Erro ao adicionar membro: ${error.message}`);
+      return;
+    }
+    setNovoMembro(NOVO_MEMBRO);
+    setStatusMsg('✅ Membro adicionado. Envie o link de primeiro acesso para liberar o cadastro de senha.');
+    await carregar();
+  }
+
+  function iniciarEdicaoMembro(membro) {
+    setMembroEditandoId(membro.id);
+    setRascunhoMembro({
+      nome: membro.nome || '',
+      email: membro.email || '',
+      etapas: membro.etapas || '',
+      responsavel: membro.responsavel || '',
+      ativo: membro.ativo,
+    });
+  }
+
+  function cancelarEdicaoMembro() {
+    setMembroEditandoId(null);
+    setRascunhoMembro(NOVO_MEMBRO);
+  }
+
+  async function salvarMembro(e, membro) {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const payload = {
+      ...rascunhoMembro,
+      email: rascunhoMembro.email.trim().toLowerCase(),
+      nome: rascunhoMembro.nome.trim(),
+      etapas: rascunhoMembro.etapas.trim(),
+      responsavel: rascunhoMembro.responsavel.trim(),
+    };
+    if (!payload.nome || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) {
+      setStatusMsg('❌ Informe nome e um e-mail válido.');
+      return;
+    }
+    const { data, error } = await supabase
+      .from('equipe')
+      .update(payload)
+      .eq('id', membro.id)
+      .select('id')
+      .maybeSingle();
+    if (error || !data) {
+      setStatusMsg(`❌ Erro ao salvar membro: ${error?.message || 'registro não encontrado ou sem permissão.'}`);
+      return;
+    }
+    cancelarEdicaoMembro();
+    setStatusMsg(
+      payload.email !== membro.email.toLowerCase()
+        ? '✅ Membro atualizado. Envie um novo link de primeiro acesso para o endereço atualizado.'
+        : '✅ Membro atualizado.'
+    );
+    await carregar();
+  }
+
+  async function excluirMembro(membro) {
+    if (!isAdmin) return;
+    if (membro.email.toLowerCase() === EMAIL_ADMINISTRADOR) {
+      setStatusMsg('❌ A conta proprietária não pode ser removida.');
+      return;
+    }
+    if (!window.confirm(`Remover ${membro.nome || membro.email} da equipe? O acesso será bloqueado.`)) return;
+    const { error } = await supabase.from('equipe').delete().eq('id', membro.id);
+    if (error) {
+      setStatusMsg(`❌ Erro ao remover membro: ${error.message}`);
+      return;
+    }
+    setStatusMsg(`✅ ${membro.nome || membro.email} removido da equipe.`);
+    await carregar();
+  }
+
+  async function enviarConvite(email) {
+    if (!isAdmin) return;
+    setStatusMsg(`Enviando link de primeiro acesso para ${email}...`);
+    const { error } = await supabase.functions.invoke('invite-team-member', {
+      body: { email: email.trim().toLowerCase() },
+    });
+    if (error) {
+      let mensagem = error.message;
+      if (error.context instanceof Response) {
+        const detalhe = await error.context.clone().json().catch(() => null);
+        if (typeof detalhe?.error === 'string') mensagem = detalhe.error;
+      }
+      setStatusMsg(`❌ Não foi possível enviar o link: ${mensagem}`);
+      return;
+    }
+    setStatusMsg(`✅ Link de primeiro acesso enviado para ${email}.`);
   }
 
   async function adicionarGrupo(e) {
+    if (!isAdmin) return;
     e.preventDefault();
     const { error } = await supabase
       .from('grupos_etapa')
@@ -107,6 +209,7 @@ export default function ConfigAutomacoes() {
   }
 
   async function salvarFonte(sourceKey) {
+    if (!isAdmin) return;
     const fonte = fontes.find((item) => item.source_key === sourceKey);
     if (!fonte) return;
 
@@ -134,6 +237,10 @@ export default function ConfigAutomacoes() {
     } catch (error) {
       setStatusMsg(`❌ Erro ao salvar fonte: ${error.message}`);
     }
+  }
+
+  if (!isAdmin) {
+    return <p className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">Acesso restrito à conta proprietária.</p>;
   }
 
   return (
@@ -180,14 +287,47 @@ export default function ConfigAutomacoes() {
         {statusMsg && <p className="text-xs font-medium text-blue-800 bg-blue-50 p-2.5 rounded-lg">{statusMsg}</p>}
       </div>
 
-      {/* Tabela Equipe */}
+      {/* Gestão da equipe */}
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
         <div>
           <h3 className="font-bold text-slate-900 text-sm">Equipe e destinatários de e-mail</h3>
           <p className="mt-1 text-xs text-slate-600">
-            A autorização está limitada no banco a teo.balconi@ufsc.br, chefia.emc@contato.ufsc.br e compras.emc@contato.ufsc.br.
+            Somente a conta proprietária pode gerenciar os membros. Contas ativas podem consultar os dados e aplicar filtros.
           </p>
         </div>
+
+        <form onSubmit={adicionarMembro} className="grid grid-cols-1 gap-2 border-b border-slate-100 pb-4 text-xs md:grid-cols-6">
+          <input
+            placeholder="Nome *"
+            value={novoMembro.nome}
+            onChange={(e) => setNovoMembro({ ...novoMembro, nome: e.target.value })}
+            className="rounded-lg border border-slate-300 p-2 md:col-span-2"
+            required
+          />
+          <input
+            type="email"
+            placeholder="E-mail *"
+            value={novoMembro.email}
+            onChange={(e) => setNovoMembro({ ...novoMembro, email: e.target.value })}
+            className="rounded-lg border border-slate-300 p-2 md:col-span-2"
+            required
+          />
+          <input
+            placeholder="Etapas"
+            value={novoMembro.etapas}
+            onChange={(e) => setNovoMembro({ ...novoMembro, etapas: e.target.value })}
+            className="rounded-lg border border-slate-300 p-2"
+          />
+          <input
+            placeholder="Responsável"
+            value={novoMembro.responsavel}
+            onChange={(e) => setNovoMembro({ ...novoMembro, responsavel: e.target.value })}
+            className="rounded-lg border border-slate-300 p-2"
+          />
+          <button type="submit" className="flex items-center justify-center gap-1 rounded-lg bg-blue-700 p-2 font-semibold text-white hover:bg-blue-800 md:col-span-6 md:justify-self-end">
+            <Plus className="h-4 w-4" /> Adicionar membro
+          </button>
+        </form>
 
         <table className="min-w-full text-xs divide-y divide-slate-200">
           <thead className="bg-slate-100">
@@ -196,28 +336,134 @@ export default function ConfigAutomacoes() {
               <th className="p-2 text-left">E-mail</th>
               <th className="p-2 text-left">Etapas</th>
               <th className="p-2 text-left">Responsável</th>
-              <th className="p-2">Recebe E-mails / Acesso</th>
+              <th className="p-2">Acesso</th>
+              <th className="p-2 text-center">Ações</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {equipe.map((m) => (
-              <tr key={m.id}>
-                <td className="p-2 font-medium">{m.nome}</td>
-                <td className="p-2">{m.email}</td>
-                <td className="p-2">{m.etapas || '-'}</td>
-                <td className="p-2">{m.responsavel || '-'}</td>
-                <td className="p-2 text-center">
-                  <button
-                    onClick={() => alternarAtivo(m)}
-                    className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                      m.ativo ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {m.ativo ? 'Ativo' : 'Inativo'}
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {equipe.map((membro) => {
+              const editando = membroEditandoId === membro.id;
+              const proprietario = membro.email.toLowerCase() === EMAIL_ADMINISTRADOR;
+              return (
+                <tr key={membro.id}>
+                  {editando ? (
+                    <>
+                      <td className="p-2">
+                        <input
+                          aria-label={`Nome de ${membro.email}`}
+                          value={rascunhoMembro.nome}
+                          onChange={(e) => setRascunhoMembro({ ...rascunhoMembro, nome: e.target.value })}
+                          className="w-full rounded border border-slate-300 p-1.5"
+                          required
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          type="email"
+                          aria-label={`E-mail de ${membro.nome}`}
+                          value={rascunhoMembro.email}
+                          onChange={(e) => setRascunhoMembro({ ...rascunhoMembro, email: e.target.value })}
+                          className="w-full rounded border border-slate-300 p-1.5"
+                          disabled={proprietario}
+                          required
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          aria-label={`Etapas de ${membro.nome}`}
+                          value={rascunhoMembro.etapas}
+                          onChange={(e) => setRascunhoMembro({ ...rascunhoMembro, etapas: e.target.value })}
+                          className="w-full rounded border border-slate-300 p-1.5"
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          aria-label={`Responsabilidade de ${membro.nome}`}
+                          value={rascunhoMembro.responsavel}
+                          onChange={(e) => setRascunhoMembro({ ...rascunhoMembro, responsavel: e.target.value })}
+                          className="w-full rounded border border-slate-300 p-1.5"
+                        />
+                      </td>
+                      <td className="p-2 text-center">
+                        <label className="inline-flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(rascunhoMembro.ativo)}
+                            onChange={(e) => setRascunhoMembro({ ...rascunhoMembro, ativo: e.target.checked })}
+                            disabled={proprietario}
+                          />
+                          {rascunhoMembro.ativo ? 'Ativo' : 'Inativo'}
+                        </label>
+                      </td>
+                      <td className="p-2 text-center whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={(e) => salvarMembro(e, membro)}
+                          className="rounded px-2 py-1 font-semibold text-emerald-700 hover:bg-emerald-50"
+                        >
+                          Salvar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={cancelarEdicaoMembro}
+                          className="rounded p-1 text-slate-600 hover:bg-slate-100"
+                          title="Cancelar edição"
+                        >
+                          <X className="inline h-4 w-4" />
+                        </button>
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td className="p-2 font-medium">{membro.nome}</td>
+                      <td className="p-2">{membro.email}</td>
+                      <td className="p-2">{membro.etapas || '-'}</td>
+                      <td className="p-2">{membro.responsavel || '-'}</td>
+                      <td className="p-2 text-center">
+                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                          membro.ativo ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                        }`}>
+                          {membro.ativo ? 'Ativo' : 'Inativo'}
+                        </span>
+                      </td>
+                      <td className="p-2 text-center whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => iniciarEdicaoMembro(membro)}
+                          className="p-1 text-blue-700 hover:text-blue-900"
+                          title="Editar membro"
+                          aria-label={`Editar ${membro.nome}`}
+                        >
+                          <Pencil className="inline h-3.5 w-3.5" />
+                        </button>
+                        {!proprietario && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => enviarConvite(membro.email)}
+                              className="p-1 text-emerald-700 hover:text-emerald-900"
+                              title="Enviar link de primeiro acesso"
+                              aria-label={`Enviar link de primeiro acesso para ${membro.email}`}
+                            >
+                              <Send className="inline h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => excluirMembro(membro)}
+                              className="p-1 text-red-600 hover:text-red-800"
+                              title="Remover membro"
+                              aria-label={`Remover ${membro.nome}`}
+                            >
+                              <Trash2 className="inline h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </>
+                  )}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

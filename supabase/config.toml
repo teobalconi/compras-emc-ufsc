@@ -3,3 +3,6 @@ verify_jwt = true
 
 [functions.import-google-sheet]
 verify_jwt = true
+
+[functions.invite-team-member]
+verify_jwt = true

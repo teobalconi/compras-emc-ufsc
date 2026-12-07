@@ -36,7 +36,7 @@ const PEDIDO_INICIAL = {
   observacao: '',
 };
 
-export default function ExecucaoModule({ ano }) {
+export default function ExecucaoModule({ ano, isAdmin = false }) {
   const [aba, setAba] = useState('saldo'); // 'saldo' | 'execucao' | 'atas'
   const [saldos, setSaldos] = useState([]);
   const [pedidos, setPedidos] = useState([]);
@@ -81,6 +81,7 @@ export default function ExecucaoModule({ ano }) {
 
   async function salvarSaldo(e) {
     e.preventDefault();
+    if (!isAdmin) return;
     const qtDefSetor = Number(novoSaldo.qt_def_setor || 0);
     const saldoSetor =
       novoSaldo.saldo_setor === '' ? qtDefSetor : Number(novoSaldo.saldo_setor || 0);
@@ -145,6 +146,7 @@ export default function ExecucaoModule({ ano }) {
   }
 
   async function excluirSaldo(id) {
+    if (!isAdmin) return;
     if (!confirm('Remover este item do Saldo Anual?')) return;
     const { error } = await supabase.from('saldo_anual').delete().eq('id', id);
     if (error) {
@@ -161,6 +163,7 @@ export default function ExecucaoModule({ ano }) {
 
   async function registrarPedido(e) {
     e.preventDefault();
+    if (!isAdmin) return;
     const qtd = Number(novoPedido.quantidade);
     const itemSelecionado = saldos.find((s) => s.id === novoPedido.saldo_item_id);
 
@@ -231,6 +234,7 @@ export default function ExecucaoModule({ ano }) {
   }
 
   async function atualizarStatusPedido(id, novoStatus) {
+    if (!isAdmin) return;
     const { error } = await supabase.from('execucao_pedidos').update({ status: novoStatus }).eq('id', id);
     if (error) {
       alert('Erro ao atualizar status: ' + error.message);
@@ -240,6 +244,7 @@ export default function ExecucaoModule({ ano }) {
   }
 
   async function excluirPedido(id) {
+    if (!isAdmin) return;
     if (!confirm('Excluir este pedido? Se estiver ativo, o saldo será estornado automaticamente.')) return;
     const { error } = await supabase.from('execucao_pedidos').delete().eq('id', id);
     if (error) {
@@ -287,6 +292,7 @@ export default function ExecucaoModule({ ano }) {
   }
 
   async function importarRegistrosSaldo(registros, origem) {
+    if (!isAdmin) return;
     if (!registros.length) {
       setFeedback('❌ Nenhuma linha válida encontrada no intervalo configurado.');
       return;
@@ -306,6 +312,7 @@ export default function ExecucaoModule({ ano }) {
   }
 
   async function importarSaldoCSV(e) {
+    if (!isAdmin) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -319,6 +326,7 @@ export default function ExecucaoModule({ ano }) {
   }
 
   async function importarFonteExecucao() {
+    if (!isAdmin) return;
     setFeedback('Lendo a planilha configurada...');
     const { data: fonte, error } = await supabase
       .from('fontes_planilha')
@@ -401,7 +409,8 @@ export default function ExecucaoModule({ ano }) {
                 className="border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-xs w-full bg-white"
               />
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && (
+              <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => {
                   if (mostrarFormSaldo) cancelarEdicaoSaldo();
@@ -424,10 +433,11 @@ export default function ExecucaoModule({ ano }) {
                 <Upload className="w-3.5 h-3.5" />
                 Importar planilha configurada
               </button>
-            </div>
+              </div>
+            )}
           </div>
 
-          {mostrarFormSaldo && (
+          {isAdmin && mostrarFormSaldo && (
             <form
               onSubmit={salvarSaldo}
               className={`bg-white p-4 rounded-xl border shadow-sm grid grid-cols-2 md:grid-cols-6 gap-3 text-xs ${
@@ -571,7 +581,7 @@ export default function ExecucaoModule({ ano }) {
                   <th className="p-2.5 text-right">Saldo Setor</th>
                   <th className="p-2.5 text-right">Valor Unit.</th>
                   <th className="p-2.5">Fim Vigência</th>
-                  <th className="p-2.5">Ação</th>
+                  {isAdmin && <th className="p-2.5">Ação</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -599,22 +609,24 @@ export default function ExecucaoModule({ ano }) {
                       <td className={`p-2 text-center font-semibold whitespace-nowrap ${corVigencia}`}>
                         {formatDateBR(s.fim_vigencia)} ({dias}d)
                       </td>
-                      <td className="p-2 text-center whitespace-nowrap">
-                        <button
-                          onClick={() => iniciarEdicaoSaldo(s)}
-                          className="text-blue-600 hover:text-blue-800 p-1"
-                          title="Editar item"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => excluirSaldo(s.id)}
-                          className="text-red-600 hover:text-red-800 p-1"
-                          title="Excluir item"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
+                      {isAdmin && (
+                        <td className="p-2 text-center whitespace-nowrap">
+                          <button
+                            onClick={() => iniciarEdicaoSaldo(s)}
+                            className="text-blue-600 hover:text-blue-800 p-1"
+                            title="Editar item"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => excluirSaldo(s.id)}
+                            className="text-red-600 hover:text-red-800 p-1"
+                            title="Excluir item"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -626,6 +638,7 @@ export default function ExecucaoModule({ ano }) {
 
       {aba === 'execucao' && (
         <div className="space-y-4">
+          {isAdmin && (
           <form
             onSubmit={registrarPedido}
             className={`bg-white p-4 rounded-xl border shadow-sm grid grid-cols-1 md:grid-cols-6 gap-3 text-xs ${
@@ -715,6 +728,7 @@ export default function ExecucaoModule({ ano }) {
               {editandoPedidoId ? 'Salvar Pedido' : 'Abater Saldo'}
             </button>
           </form>
+          )}
 
           <div className="relative w-full max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -738,7 +752,7 @@ export default function ExecucaoModule({ ano }) {
                   <th className="p-2.5">Nº SD / Empenho</th>
                   <th className="p-2.5 text-left">Observação</th>
                   <th className="p-2.5">Status</th>
-                  <th className="p-2.5">Ação</th>
+                  {isAdmin && <th className="p-2.5">Ação</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -754,33 +768,39 @@ export default function ExecucaoModule({ ano }) {
                     <td className="p-2 text-center">{p.numero_sd_empenho || '-'}</td>
                     <td className="p-2 max-w-xs truncate" title={p.observacao}>{p.observacao || '-'}</td>
                     <td className="p-2 text-center">
-                      <select
-                        value={p.status}
-                        onChange={(e) => atualizarStatusPedido(p.id, e.target.value)}
-                        className="border border-slate-300 rounded px-2 py-1 text-xs"
-                      >
-                        <option value="Solicitado">Solicitado</option>
-                        <option value="Empenhado">Empenhado</option>
-                        <option value="Entregue">Entregue</option>
-                        <option value="Cancelado">Cancelado (estorna saldo)</option>
-                      </select>
+                      {isAdmin ? (
+                        <select
+                          value={p.status}
+                          onChange={(e) => atualizarStatusPedido(p.id, e.target.value)}
+                          className="border border-slate-300 rounded px-2 py-1 text-xs"
+                        >
+                          <option value="Solicitado">Solicitado</option>
+                          <option value="Empenhado">Empenhado</option>
+                          <option value="Entregue">Entregue</option>
+                          <option value="Cancelado">Cancelado (estorna saldo)</option>
+                        </select>
+                      ) : (
+                        p.status
+                      )}
                     </td>
-                    <td className="p-2 text-center whitespace-nowrap">
-                      <button
-                        onClick={() => iniciarEdicaoPedido(p)}
-                        className="text-blue-600 hover:text-blue-800 p-1"
-                        title="Editar pedido"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => excluirPedido(p.id)}
-                        className="text-red-600 hover:text-red-800 p-1"
-                        title="Excluir pedido"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
+                    {isAdmin && (
+                      <td className="p-2 text-center whitespace-nowrap">
+                        <button
+                          onClick={() => iniciarEdicaoPedido(p)}
+                          className="text-blue-600 hover:text-blue-800 p-1"
+                          title="Editar pedido"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => excluirPedido(p.id)}
+                          className="text-red-600 hover:text-red-800 p-1"
+                          title="Excluir pedido"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

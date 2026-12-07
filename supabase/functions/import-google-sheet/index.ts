@@ -7,11 +7,7 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const allowedEmails = new Set([
-  'teo.balconi@ufsc.br',
-  'chefia.emc@contato.ufsc.br',
-  'compras.emc@contato.ufsc.br',
-]);
+const adminEmail = 'teo.balconi@ufsc.br';
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -48,8 +44,8 @@ Deno.serve(async (request) => {
   if (userError || !email) {
     return jsonResponse({ error: 'Sessão inválida ou expirada.' }, 401);
   }
-  if (!allowedEmails.has(email)) {
-    return jsonResponse({ error: 'Usuário sem autorização para importar planilhas.' }, 403);
+  if (email !== adminEmail) {
+    return jsonResponse({ error: 'Somente a conta proprietária pode importar planilhas.' }, 403);
   }
   const { data: member, error: memberError } = await adminClient
     .from('equipe')
