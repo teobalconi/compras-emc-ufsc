@@ -453,7 +453,7 @@ export default function App() {
       <main className="max-w-7xl w-full mx-auto p-6 flex-1">
         {modulo === 'planejamento' && <PlanejamentoModule ano={ano} onYearCreated={setAno} isAdmin={isAdmin} />}
         {modulo === 'execucao' && <ExecucaoModule ano={ano} isAdmin={isAdmin} />}
-        {modulo === 'config' && isAdmin && <ConfigAutomacoes />}
+        {modulo === 'config' && isAdmin && <ConfigAutomacoes isAdmin={isAdmin} />}
       </main>
     </div>
   );
