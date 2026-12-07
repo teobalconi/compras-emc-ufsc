@@ -19,13 +19,13 @@ Aplicação React/Vite que unifica Planejamento e Execução em um único sistem
 
 1. Crie um projeto no [Supabase](https://supabase.com).
 2. Em um banco novo, execute `supabase/schema.sql` e depois `supabase/seed.sql` no **SQL Editor**.
-3. Para atualizar um banco já existente, faça backup e execute as migrações em `supabase/migrations/` na ordem dos nomes. `20261130_annual_sources_access.sql` cria os campos anuais; `20261204_per_stage_planning_sources.sql` habilita uma fonte por etapa; `20261205_emc_ctc_interval.sql` adiciona o intervalo EMC/CTC; `20261205_owner_managed_team_access.sql` habilita a equipe gerenciável e restringe todas as alterações à conta proprietária. Se as migrações anteriores já foram aplicadas, execute somente as que ainda faltam.
+3. Para atualizar um banco já existente, faça backup e execute as migrações em `supabase/migrations/` na ordem dos nomes. `20261130_annual_sources_access.sql` cria os campos anuais; `20261204_per_stage_planning_sources.sql` habilita uma fonte por etapa; `20261205_emc_ctc_interval.sql` adiciona o intervalo EMC/CTC; `20261205_owner_managed_team_access.sql` habilita a equipe gerenciável e restringe todas as alterações à conta proprietária; `20261207_team_email_preferences.sql` adiciona a preferência individual de recebimento de e-mails. Se as migrações anteriores já foram aplicadas, execute somente as que ainda faltam.
 4. Em **Authentication > Providers**, habilite o provedor de e-mail.
 5. Em **Authentication > URL Configuration**, configure:
    - Site URL: `https://teobalconi.github.io/compras-emc-ufsc/`
    - Redirect URLs: `https://teobalconi.github.io/compras-emc-ufsc/**` e `http://localhost:5173/**` (os links de convite e redefinição acrescentam parâmetros à URL).
 
-O acesso é concedido aos endereços ativos em `equipe`. A conta `teo.balconi@ufsc.br` é proprietária e não pode ser desativada ou removida. Outros membros podem consultar e aplicar filtros; as políticas RLS também bloqueiam alterações no banco para qualquer conta que não seja a proprietária.
+O acesso é concedido aos endereços ativos em `equipe`. A conta `teo.balconi@ufsc.br` é proprietária e não pode ser desativada ou removida. Outros membros podem consultar e aplicar filtros; as políticas RLS também bloqueiam alterações no banco para qualquer conta que não seja a proprietária. Na configuração da equipe, o proprietário pode ativar/desativar o acesso e controlar separadamente o recebimento de e-mails de cada membro ativo.
 
 Na tela de acesso, membros existentes podem entrar com senha, pedir o link de primeiro acesso ou redefinir a senha. Para um novo membro: adicione-o em **Equipe, Grupos & E-mails**, depois use **Enviar link de primeiro acesso** na linha correspondente. O link recebido permite definir a senha. Ao editar o e-mail de um membro, envie um novo link para o endereço atualizado.
 

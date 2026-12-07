@@ -11,6 +11,7 @@ create table if not exists equipe (
   etapas text,
   responsavel text,
   ativo boolean default true,
+  recebe_emails boolean not null default true,
   created_at timestamptz default now()
 );
 create unique index if not exists equipe_email_lower_unique

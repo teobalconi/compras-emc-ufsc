@@ -57,12 +57,13 @@ async function getDestinatarios(somentePrimeiro = false) {
       .from('equipe')
       .select('email')
       .eq('ativo', true)
+      .eq('recebe_emails', true)
       .order('created_at', { ascending: true }),
     'equipe'
   );
 
   const emails = data.map((r) => r.email.trim()).filter(Boolean);
-  if (!emails.length) throw new Error('Nenhum destinatário ativo encontrado na tabela equipe.');
+  if (!emails.length) throw new Error('Nenhum destinatário ativo com envio de e-mail habilitado encontrado na tabela equipe.');
   return somentePrimeiro ? [emails[0]] : emails;
 }
 

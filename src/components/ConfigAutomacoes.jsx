@@ -13,7 +13,7 @@ const FONTES_PADRAO = [
   })),
   { source_key: 'execucao', spreadsheet_id: '', gid: '', intervalo: 'A1:M', intervalo_emc_ctc: '' },
 ];
-const NOVO_MEMBRO = { nome: '', email: '', etapas: '', responsavel: '', ativo: true };
+const NOVO_MEMBRO = { nome: '', email: '', etapas: '', responsavel: '', ativo: true, recebe_emails: true };
 const EMAIL_ADMINISTRADOR = 'teo.balconi@ufsc.br';
 
 function nomeFonte(sourceKey) {
@@ -29,6 +29,7 @@ export default function ConfigAutomacoes({ isAdmin = false }) {
   const [novoGrupo, setNovoGrupo] = useState({ etapa: 1, grupo: '', descricao: '' });
   const [novoMembro, setNovoMembro] = useState(NOVO_MEMBRO);
   const [membroEditandoId, setMembroEditandoId] = useState(null);
+  const [membroAtualizandoId, setMembroAtualizandoId] = useState(null);
   const [rascunhoMembro, setRascunhoMembro] = useState(NOVO_MEMBRO);
 
   useEffect(() => {
@@ -147,6 +148,46 @@ export default function ConfigAutomacoes({ isAdmin = false }) {
     await carregar();
   }
 
+  async function alternarPreferenciaMembro(membro, campo) {
+    if (!isAdmin || membroAtualizandoId) return;
+    const proprietario = membro.email.trim().toLowerCase() === EMAIL_ADMINISTRADOR;
+    if (campo === 'ativo' && proprietario) return;
+
+    const atual = campo === 'ativo' ? Boolean(membro.ativo) : membro.recebe_emails !== false;
+    const novoValor = !atual;
+    if (campo === 'ativo' && !novoValor &&
+      !window.confirm(`Desativar o acesso de ${membro.nome || membro.email}? A pessoa deixará de entrar no sistema.`)) {
+      return;
+    }
+
+    setMembroAtualizandoId(membro.id);
+    setStatusMsg('Atualizando preferências do membro...');
+    try {
+      const { data, error } = await supabase
+        .from('equipe')
+        .update({ [campo]: novoValor })
+        .eq('id', membro.id)
+        .select('id')
+        .maybeSingle();
+      if (error || !data) {
+        setStatusMsg(`❌ Não foi possível atualizar: ${error?.message || 'membro não encontrado ou sem permissão.'}`);
+        return;
+      }
+
+      const nome = membro.nome || membro.email;
+      if (campo === 'ativo') {
+        setStatusMsg(`✅ Acesso de ${nome} ${novoValor ? 'ativado' : 'desativado'}.`);
+      } else {
+        setStatusMsg(`✅ Envio de e-mails para ${nome} ${novoValor ? 'ativado' : 'desativado'}.`);
+      }
+      await carregar();
+    } catch (error) {
+      setStatusMsg(`❌ Erro ao atualizar membro: ${error.message}`);
+    } finally {
+      setMembroAtualizandoId(null);
+    }
+  }
+
   async function excluirMembro(membro) {
     if (!isAdmin) return;
     if (membro.email.toLowerCase() === EMAIL_ADMINISTRADOR) {
@@ -243,6 +284,28 @@ export default function ConfigAutomacoes({ isAdmin = false }) {
     return <p className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">Acesso restrito à conta proprietária.</p>;
   }
 
+  function botaoRecebimentoEmail(membro) {
+    const recebeEmails = membro.recebe_emails !== false;
+    return (
+      <div className="flex flex-col items-center gap-1">
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+          recebeEmails ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-600'
+        }`}>
+          {recebeEmails ? 'Recebe e-mails' : 'Sem e-mails'}
+        </span>
+        <button
+          type="button"
+          onClick={() => alternarPreferenciaMembro(membro, 'recebe_emails')}
+          disabled={membroAtualizandoId !== null}
+          className="rounded px-2 py-1 font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+          aria-label={`${recebeEmails ? 'Desativar' : 'Ativar'} envio de e-mails para ${membro.email}`}
+        >
+          {recebeEmails ? 'Desativar' : 'Ativar'}
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Painel de Disparos Manuais e Testes */}
@@ -252,8 +315,8 @@ export default function ConfigAutomacoes({ isAdmin = false }) {
           <h3 className="font-bold text-sm">Central de E-mails Automáticos e Testes (Gatilhos Migrados)</h3>
         </div>
         <p className="text-xs text-slate-600">
-          Os envios ocorrem automaticamente via <strong>GitHub Actions</strong> (todos os dias às 7h e 8h, e dia 1º de cada mês).
-          Use os botões abaixo para disparo imediato ou teste (envia apenas ao 1º e-mail ativo da Equipe):
+          Os envios ocorrem automaticamente via <strong>GitHub Actions</strong> (todos os dias às 7h e 8h, e dia 1º de cada mês) para membros ativos com envio de e-mail habilitado.
+          Use os botões abaixo para disparo imediato ou teste (envia apenas ao primeiro destinatário habilitado):
         </p>
         <div className="flex flex-wrap gap-2 text-xs">
           <button onClick={() => executar('alerta-inicio', false)} className="bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-2 rounded-lg font-medium">
@@ -337,13 +400,14 @@ export default function ConfigAutomacoes({ isAdmin = false }) {
               <th className="p-2 text-left">Etapas</th>
               <th className="p-2 text-left">Responsável</th>
               <th className="p-2">Acesso</th>
+              <th className="p-2">E-mails</th>
               <th className="p-2 text-center">Ações</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {equipe.map((membro) => {
               const editando = membroEditandoId === membro.id;
-              const proprietario = membro.email.toLowerCase() === EMAIL_ADMINISTRADOR;
+              const proprietario = membro.email.trim().toLowerCase() === EMAIL_ADMINISTRADOR;
               return (
                 <tr key={membro.id}>
                   {editando ? (
@@ -395,6 +459,7 @@ export default function ConfigAutomacoes({ isAdmin = false }) {
                           {rascunhoMembro.ativo ? 'Ativo' : 'Inativo'}
                         </label>
                       </td>
+                      <td className="p-2 text-center">{botaoRecebimentoEmail(membro)}</td>
                       <td className="p-2 text-center whitespace-nowrap">
                         <button
                           type="button"
@@ -420,12 +485,28 @@ export default function ConfigAutomacoes({ isAdmin = false }) {
                       <td className="p-2">{membro.etapas || '-'}</td>
                       <td className="p-2">{membro.responsavel || '-'}</td>
                       <td className="p-2 text-center">
-                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          membro.ativo ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
-                        }`}>
-                          {membro.ativo ? 'Ativo' : 'Inativo'}
-                        </span>
+                        <div className="flex flex-col items-center gap-1">
+                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            membro.ativo ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                          }`}>
+                            {membro.ativo ? 'Ativo' : 'Inativo'}
+                          </span>
+                          {proprietario ? (
+                            <span className="text-slate-500">Obrigatório</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => alternarPreferenciaMembro(membro, 'ativo')}
+                              disabled={membroAtualizandoId !== null}
+                              className="rounded px-2 py-1 font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                              aria-label={`${membro.ativo ? 'Desativar' : 'Ativar'} acesso de ${membro.email}`}
+                            >
+                              {membro.ativo ? 'Desativar' : 'Ativar'}
+                            </button>
+                          )}
+                        </div>
                       </td>
+                      <td className="p-2 text-center">{botaoRecebimentoEmail(membro)}</td>
                       <td className="p-2 text-center whitespace-nowrap">
                         <button
                           type="button"
