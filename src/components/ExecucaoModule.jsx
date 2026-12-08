@@ -36,13 +36,83 @@ const PEDIDO_INICIAL = {
   observacao: '',
 };
 
+function normalizarCabecalhoAta(valor) {
+  return String(valor ?? '')
+    .split(/\r?\n/)[0]
+    .replace(/\([^)]*\)/g, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function parseDataAtaISO(valor) {
+  const iso = parseDataBRtoISO(valor);
+  if (!iso) return null;
+  const [ano, mes, dia] = iso.split('-').map(Number);
+  const data = new Date(Date.UTC(ano, mes - 1, dia));
+  return data.getUTCFullYear() === ano && data.getUTCMonth() === mes - 1 && data.getUTCDate() === dia
+    ? iso
+    : null;
+}
+
+function mapearAtasImportadas(csv, intervalo) {
+  const linhas = parseGoogleSheetCsv(csv, intervalo, { includeRowNumbers: true });
+  if (!linhas.length) throw new Error('A planilha não contém atas para importar.');
+
+  const cabecalhos = new Set(
+    Object.keys(linhas[0])
+      .filter((cabecalho) => cabecalho !== '__source_row')
+      .map(normalizarCabecalhoAta)
+  );
+  const obrigatorios = ['processo', 'objeto', 'pregao', 'inicio vigencia', 'final vigencia'];
+  const ausentes = obrigatorios.filter((cabecalho) => !cabecalhos.has(cabecalho));
+  if (ausentes.length) {
+    throw new Error(`Cabeçalhos ausentes na planilha de Atas Vigentes: ${ausentes.join(', ')}.`);
+  }
+
+  return linhas.flatMap((linha) => {
+    const campos = Object.fromEntries(
+      Object.entries(linha)
+        .filter(([cabecalho]) => cabecalho !== '__source_row')
+        .map(([cabecalho, valor]) => [
+          normalizarCabecalhoAta(cabecalho),
+          String(valor ?? '').trim(),
+        ])
+    );
+    if (!campos.processo && !campos.objeto && !campos.pregao) return [];
+
+    const inicioRaw = campos['inicio vigencia'];
+    const fimRaw = campos['final vigencia'];
+    const inicioVigencia = parseDataAtaISO(inicioRaw);
+    const fimVigencia = parseDataAtaISO(fimRaw);
+    const numeroLinha = linha.__source_row;
+    if ((inicioRaw && !inicioVigencia) || !fimVigencia) {
+      throw new Error(`Data de vigência inválida na linha ${numeroLinha}; revise as colunas de início e fim.`);
+    }
+
+    return [{
+      processo: campos.processo,
+      objeto: campos.objeto,
+      pregao: campos.pregao,
+      inicio_vigencia: inicioVigencia,
+      fim_vigencia: fimVigencia,
+      etapa_calendario: campos['etapa do calendario'] || '',
+      observacoes: campos['itens compartilhados e ou observacoes'] || '',
+    }];
+  });
+}
+
 export default function ExecucaoModule({ ano, isAdmin = false }) {
   const [aba, setAba] = useState('saldo'); // 'saldo' | 'execucao' | 'atas'
   const [saldos, setSaldos] = useState([]);
   const [pedidos, setPedidos] = useState([]);
   const [atas, setAtas] = useState([]);
+  const [atasImportadoEm, setAtasImportadoEm] = useState(null);
   const [filtro, setFiltro] = useState('');
   const [filtroPedidos, setFiltroPedidos] = useState('');
+  const [filtroAtas, setFiltroAtas] = useState('');
   const [feedback, setFeedback] = useState('');
 
   const [mostrarFormSaldo, setMostrarFormSaldo] = useState(false);
@@ -65,7 +135,11 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
           .select('*, saldo_anual(edital_oficio, item, descricao, unidade)')
           .eq('ano', ano)
           .order('data_pedido', { ascending: false }),
-        supabase.from('atas_vigentes').select('*').eq('ano', ano),
+        supabase
+          .from('atas_vigentes_importacao')
+          .select('registros, importado_em')
+          .eq('id', 1)
+          .maybeSingle(),
       ]);
 
     const erro = errS || errP || errA;
@@ -76,7 +150,8 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
 
     setSaldos(dSaldos || []);
     setPedidos(dPedidos || []);
-    setAtas(dAtas || []);
+    setAtas(Array.isArray(dAtas?.registros) ? dAtas.registros : []);
+    setAtasImportadoEm(dAtas?.importado_em || null);
   }
 
   async function salvarSaldo(e) {
@@ -354,6 +429,58 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
     }
   }
 
+  async function importarAtasVigentes() {
+    if (!isAdmin) return;
+    setFeedback('Lendo a planilha configurada de Atas Vigentes...');
+    const { data: fonte, error } = await supabase
+      .from('fontes_planilha')
+      .select('spreadsheet_id, gid, intervalo')
+      .eq('source_key', 'atas_vigentes')
+      .maybeSingle();
+
+    if (error) {
+      setFeedback(`❌ Erro ao carregar a fonte de Atas Vigentes: ${error.message}`);
+      return;
+    }
+    if (!fonte?.spreadsheet_id || !fonte?.gid) {
+      setFeedback('❌ Configure o link e o gid da planilha de Atas Vigentes em Equipe, Grupos & E-mails.');
+      return;
+    }
+
+    try {
+      const csv = await fetchGoogleSheetCsv(supabase, {
+        spreadsheetId: fonte.spreadsheet_id,
+        gid: fonte.gid,
+      });
+      const registros = mapearAtasImportadas(csv, fonte.intervalo || 'A2:G');
+      if (!registros.length) {
+        setFeedback('❌ Nenhuma ata válida encontrada na planilha configurada.');
+        return;
+      }
+      if (!window.confirm(
+        `${registros.length} atas serão importadas e substituirão a lista atual de Atas Vigentes. Continuar?`
+      )) {
+        setFeedback('Importação de Atas Vigentes cancelada.');
+        return;
+      }
+
+      const importadoEm = new Date().toISOString();
+      const { error: salvarError } = await supabase
+        .from('atas_vigentes_importacao')
+        .upsert({ id: 1, registros, importado_em: importadoEm }, { onConflict: 'id' });
+      if (salvarError) {
+        setFeedback(`❌ Erro ao salvar as Atas Vigentes: ${salvarError.message}`);
+        return;
+      }
+
+      setAtas(registros);
+      setAtasImportadoEm(importadoEm);
+      setFeedback(`✅ ${registros.length} atas importadas e atualizadas.`);
+    } catch (error) {
+      setFeedback(`❌ ${error.message}`);
+    }
+  }
+
   const saldosFiltrados = saldos.filter((s) =>
     `${s.edital_oficio} ${s.codigo} ${s.descricao} ${s.setor} ${s.item}`
       .toLowerCase()
@@ -365,6 +492,18 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
       .toLowerCase()
       .includes(filtroPedidos.toLowerCase())
   );
+
+  const atasFiltradas = atas
+    .map((ata) => ({
+      ...ata,
+      dias_restantes: diffDaysFromToday(ata.fim_vigencia),
+    }))
+    .filter((ata) =>
+      `${ata.processo} ${ata.objeto} ${ata.pregao} ${ata.etapa_calendario} ${ata.observacoes}`
+        .toLowerCase()
+        .includes(filtroAtas.toLowerCase())
+    )
+    .sort((a, b) => a.fim_vigencia.localeCompare(b.fim_vigencia));
 
   return (
     <div className="space-y-5">
@@ -810,45 +949,104 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
       )}
 
       {aba === 'atas' && (
-        <div className="overflow-x-auto bg-white border border-slate-200 rounded-xl shadow-sm">
-          <table className="min-w-full text-xs divide-y divide-slate-200">
-            <thead className="bg-slate-800 text-white">
-              <tr>
-                <th className="p-2.5 text-left">Nº Edital / Pregão</th>
-                <th className="p-2.5">Setor</th>
-                <th className="p-2.5">Fim Vigência</th>
-                <th className="p-2.5">Dias Restantes</th>
-                <th className="p-2.5">Qtd. Itens</th>
-                <th className="p-2.5 text-right">Saldo Financeiro Setor</th>
-                <th className="p-2.5">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {atas.map((a, idx) => (
-                <tr key={idx} className="hover:bg-slate-50">
-                  <td className="p-2.5 font-mono font-semibold">{a.edital_oficio}</td>
-                  <td className="p-2.5 text-center">{a.setor}</td>
-                  <td className="p-2.5 text-center">{formatDateBR(a.fim_vigencia)}</td>
-                  <td className="p-2.5 text-center">{a.dias_restantes} dias</td>
-                  <td className="p-2.5 text-center">{a.total_itens}</td>
-                  <td className="p-2.5 text-right font-semibold">{formatBRL(a.valor_saldo_disponivel)}</td>
-                  <td className="p-2.5 text-center">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                        a.status_ata === 'Vencida'
-                          ? 'bg-red-100 text-red-800'
-                          : a.status_ata === 'Vence em 30 dias'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                    >
-                      {a.status_ata}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Atas Vigentes — planilha DCOM</h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Lista importada da fonte configurada em Equipe, Grupos & E-mails.
+                {atasImportadoEm && (
+                  <> Última importação: {new Date(atasImportadoEm).toLocaleString('pt-BR')}.</>
+                )}
+              </p>
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={importarAtasVigentes}
+                className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+              >
+                <Upload className="h-4 w-4" />
+                Importar planilha
+              </button>
+            )}
+          </div>
+
+          <div className="relative w-full max-w-md">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              placeholder="Filtrar por processo, objeto, pregão ou observações..."
+              value={filtroAtas}
+              onChange={(e) => setFiltroAtas(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs"
+            />
+          </div>
+
+          {atas.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+              Nenhuma ata importada. Configure a planilha em Equipe, Grupos & E-mails e clique em “Importar planilha”.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+              <table className="min-w-full divide-y divide-slate-200 text-xs">
+                <thead className="bg-slate-800 text-white">
+                  <tr>
+                    <th className="p-2.5 text-left">Processo</th>
+                    <th className="p-2.5 text-left">Objeto</th>
+                    <th className="p-2.5 text-left">Pregão</th>
+                    <th className="p-2.5">Início Vigência</th>
+                    <th className="p-2.5">Final Vigência</th>
+                    <th className="p-2.5">Dias Restantes</th>
+                    <th className="p-2.5">Etapa do Calendário</th>
+                    <th className="p-2.5 text-left">Itens compartilhados e/ou observações</th>
+                    <th className="p-2.5">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {atasFiltradas.map((ata, idx) => {
+                    const status =
+                      ata.dias_restantes < 0
+                        ? 'Vencida'
+                        : ata.dias_restantes <= 30
+                        ? 'Vence em 30 dias'
+                        : 'Vigente';
+                    return (
+                      <tr key={`${ata.processo}-${ata.pregao}-${idx}`} className="align-top hover:bg-slate-50">
+                        <td className="whitespace-nowrap p-2.5 font-mono">{ata.processo || '-'}</td>
+                        <td className="min-w-64 p-2.5">{ata.objeto || '-'}</td>
+                        <td className="whitespace-nowrap p-2.5 font-semibold">{ata.pregao || '-'}</td>
+                        <td className="whitespace-nowrap p-2.5 text-center">{formatDateBR(ata.inicio_vigencia)}</td>
+                        <td className="whitespace-nowrap p-2.5 text-center">{formatDateBR(ata.fim_vigencia)}</td>
+                        <td className="whitespace-nowrap p-2.5 text-center">{ata.dias_restantes} dias</td>
+                        <td className="whitespace-nowrap p-2.5 text-center">{ata.etapa_calendario || '-'}</td>
+                        <td className="min-w-64 whitespace-pre-wrap p-2.5">{ata.observacoes || '-'}</td>
+                        <td className="whitespace-nowrap p-2.5 text-center">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                              status === 'Vencida'
+                                ? 'bg-red-100 text-red-800'
+                                : status === 'Vence em 30 dias'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                          >
+                            {status}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {atasFiltradas.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="p-6 text-center text-slate-500">
+                        Nenhuma ata corresponde ao filtro.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

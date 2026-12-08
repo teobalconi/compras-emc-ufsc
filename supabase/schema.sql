@@ -123,6 +123,7 @@ create table if not exists fontes_planilha (
       'planejamento_etapa_3',
       'planejamento_etapa_4',
       'planejamento_etapa_5',
+      'atas_vigentes',
       'execucao'
     )
   ),
@@ -131,6 +132,13 @@ create table if not exists fontes_planilha (
   intervalo text not null default '',
   intervalo_emc_ctc text not null default 'BQ5:BQ',
   updated_at timestamptz not null default now()
+);
+
+-- Snapshot da planilha de Atas Vigentes, substituído por completo a cada importação.
+create table if not exists atas_vigentes_importacao (
+  id smallint primary key default 1 check (id = 1),
+  registros jsonb not null default '[]'::jsonb,
+  importado_em timestamptz not null default now()
 );
 
 -- Trigger: Recalcula saldo_setor automaticamente a partir de qt_def_setor menos pedidos ativos
@@ -250,6 +258,7 @@ alter table planejamento_processos enable row level security;
 alter table saldo_anual enable row level security;
 alter table execucao_pedidos enable row level security;
 alter table fontes_planilha enable row level security;
+alter table atas_vigentes_importacao enable row level security;
 
 drop policy if exists "Acesso equipe autorizada" on equipe;
 drop policy if exists "Equipe: leitura autorizada" on equipe;
@@ -323,4 +332,11 @@ drop policy if exists "owner_manage_sheet_sources" on fontes_planilha;
 create policy "Acesso fontes planilha" on fontes_planilha
   for select using (is_equipe_autorizada());
 create policy "owner_manage_sheet_sources" on fontes_planilha
+  for all using (is_equipe_admin()) with check (is_equipe_admin());
+
+drop policy if exists "members_read_imported_atas" on atas_vigentes_importacao;
+drop policy if exists "owner_manage_imported_atas" on atas_vigentes_importacao;
+create policy "members_read_imported_atas" on atas_vigentes_importacao
+  for select using (is_equipe_autorizada());
+create policy "owner_manage_imported_atas" on atas_vigentes_importacao
   for all using (is_equipe_admin()) with check (is_equipe_admin());

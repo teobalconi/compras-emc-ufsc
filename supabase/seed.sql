@@ -17,6 +17,7 @@ insert into fontes_planilha (source_key, spreadsheet_id, gid, intervalo) values
   ('planejamento_etapa_3', '', '', 'A5:P'),
   ('planejamento_etapa_4', '', '', 'A5:P'),
   ('planejamento_etapa_5', '', '', 'A5:P'),
+  ('atas_vigentes', '1X2pixUw_Bk1dDryFujYHFHzD8v1JRrAX-xjwr_J_mxw', '1682132196', 'A2:G'),
   ('execucao', '1b4nIlo6qI07kmDiC3QW5H_IsXZLfQGlLEtKO4_H8rzA', 'Saldo Anual', 'A1:M')
 on conflict (source_key) do nothing;
 

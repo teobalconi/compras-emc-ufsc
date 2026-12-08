@@ -11,6 +11,13 @@ const FONTES_PADRAO = [
     intervalo: 'A5:P',
     intervalo_emc_ctc: 'BQ5:BQ',
   })),
+  {
+    source_key: 'atas_vigentes',
+    spreadsheet_id: '1X2pixUw_Bk1dDryFujYHFHzD8v1JRrAX-xjwr_J_mxw',
+    gid: '1682132196',
+    intervalo: 'A2:G',
+    intervalo_emc_ctc: '',
+  },
   { source_key: 'execucao', spreadsheet_id: '', gid: '', intervalo: 'A1:M', intervalo_emc_ctc: '' },
 ];
 const NOVO_MEMBRO = { nome: '', email: '', etapas: '', responsavel: '', ativo: true, recebe_emails: true };
@@ -18,6 +25,7 @@ const EMAIL_ADMINISTRADOR = 'teo.balconi@ufsc.br';
 
 function nomeFonte(sourceKey) {
   const etapa = sourceKey.match(/^planejamento_etapa_(\d)$/)?.[1];
+  if (sourceKey === 'atas_vigentes') return 'Atas Vigentes — DCOM';
   return etapa ? `Planejamento — Etapa ${etapa}` : 'Execução / Saldo Anual';
 }
 
