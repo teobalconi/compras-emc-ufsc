@@ -3,6 +3,7 @@ import Papa from 'papaparse';
 import { supabase, dispararAutomacaoGitHub } from '../lib/supabase';
 import { parseNumeroBR, formatBRL } from '../lib/utils';
 import { fetchGoogleSheetCsv, parseGoogleSheetCsv } from '../lib/googleSheets';
+import { indexarItensPlanejamento } from '../lib/planejamentoItemMatching';
 import {
   Calendar,
   Trash2,
@@ -70,14 +71,6 @@ const COLUNAS_PLANEJAMENTO = [
   { key: 'emc_ctc', label: 'EMC/CTC', align: 'right' },
   { key: 'sd', label: 'SD' },
 ];
-
-function chaveItem(item) {
-  return JSON.stringify(
-    [item.num_item, item.codigo_item, item.processo, item.descricao_resumida].map((valor) =>
-      String(valor ?? '').trim().toLocaleLowerCase('pt-BR')
-    )
-  );
-}
 
 function parseValorEmcCtc(valor) {
   const texto = String(valor ?? '').trim();
@@ -584,34 +577,29 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
         .eq('etapa', etapaAtual);
       if (erroItens) throw new Error(`Erro ao carregar os itens da etapa: ${erroItens.message}`);
 
-      const itensPorChave = new Map();
-      const itensPorNumero = new Map();
-      (itensExistentes || []).forEach((item) => {
-        const chave = chaveItem(item);
-        itensPorChave.set(chave, [...(itensPorChave.get(chave) || []), item]);
-        const numero = String(item.num_item ?? '').trim().toLocaleLowerCase('pt-BR');
-        itensPorNumero.set(numero, [...(itensPorNumero.get(numero) || []), item]);
-      });
-
+      const indiceItens = indexarItensPlanejamento(itensExistentes || []);
       const atualizacoes = [];
       const linhasSemCorrespondencia = [];
       const idsUsados = new Set();
       for (const itemPlanilha of itensDaPlanilha.registros) {
         if (!emcCtcPorLinha.has(itemPlanilha.__source_row)) {
-          linhasSemCorrespondencia.push(itemPlanilha.__source_row);
+          linhasSemCorrespondencia.push({
+            linha: itemPlanilha.__source_row,
+            motivo: 'valor EMC/CTC ausente no intervalo configurado',
+          });
           continue;
         }
-        const correspondenciasExatas = itensPorChave.get(chaveItem(itemPlanilha)) || [];
-        const numero = String(itemPlanilha.num_item ?? '').trim().toLocaleLowerCase('pt-BR');
-        const candidatos =
-          correspondenciasExatas.length || !numero
-            ? correspondenciasExatas
-            : itensPorNumero.get(numero) || [];
-        if (candidatos.length !== 1 || idsUsados.has(candidatos[0]?.id)) {
-          linhasSemCorrespondencia.push(itemPlanilha.__source_row);
+        const correspondencia = indiceItens.buscar(itemPlanilha, idsUsados);
+        if (correspondencia.status !== 'encontrado') {
+          const motivo = {
+            ambiguo: 'identificação duplicada nos itens importados',
+            ja_associado: 'item já associado a outra linha',
+            nao_encontrado: 'item não localizado no ano/etapa selecionado',
+          }[correspondencia.status];
+          linhasSemCorrespondencia.push({ linha: itemPlanilha.__source_row, motivo });
           continue;
         }
-        const itemExistente = candidatos[0];
+        const itemExistente = correspondencia.item;
         idsUsados.add(itemExistente.id);
         const valor = parseValorEmcCtc(emcCtcPorLinha.get(itemPlanilha.__source_row));
         if (Number(itemExistente.emc_ctc || 0) !== valor) {
@@ -620,9 +608,12 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
       }
 
       if (linhasSemCorrespondencia.length) {
-        const amostra = linhasSemCorrespondencia.slice(0, 5).join(', ');
+        const amostra = linhasSemCorrespondencia
+          .slice(0, 5)
+          .map(({ linha, motivo }) => `${linha} (${motivo})`)
+          .join(', ');
         setFeedback(
-          `❌ Não foi possível associar ${linhasSemCorrespondencia.length} linha(s) da planilha aos itens da Etapa ${etapaAtual}. Verifique se os itens já foram importados e se os intervalos cobrem as mesmas linhas. Linhas: ${amostra}.`
+          `❌ Não foi possível associar ${linhasSemCorrespondencia.length} linha(s) da planilha aos itens da Etapa ${etapaAtual}. Verifique se os itens estão importados no ano ${ano} e se não há itens duplicados. Linhas e motivo: ${amostra}.`
         );
         return;
       }
