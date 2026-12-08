@@ -52,7 +52,7 @@ const COLUNAS_PLANEJAMENTO = [
   { key: 'unidade_medida', label: 'Unid.', align: 'center' },
   { key: 'descricao_resumida', label: 'Descrição Resumida', cellClassName: 'font-medium' },
   { key: 'especificacao', label: 'Especificação', cellClassName: 'max-w-xs truncate' },
-  { key: 'detalhamento', label: 'Detalhamento', cellClassName: 'max-w-xs truncate' },
+  { key: 'detalhamento', label: 'Detalhamento', cellClassName: 'align-top' },
   {
     key: 'valor_unitario',
     label: 'Vlr. Unit.',
@@ -104,6 +104,7 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
   const [novoItem, setNovoItem] = useState(CAMPOS_INICIAIS);
   const [editandoId, setEditandoId] = useState(null);
   const [filtroTexto, setFiltroTexto] = useState('');
+  const [somenteComEmcCtc, setSomenteComEmcCtc] = useState(false);
   const [filtrosColunas, setFiltrosColunas] = useState({});
   const [colunasOcultas, setColunasOcultas] = useState([]);
   const [mostrarColunas, setMostrarColunas] = useState(false);
@@ -816,7 +817,8 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
       const valorCampo = coluna?.filterValue ? coluna.filterValue(i) : i[campo];
       return String(valorCampo ?? '').toLocaleLowerCase('pt-BR').includes(valor.toLocaleLowerCase('pt-BR'));
     });
-    return correspondeBuscaGeral && correspondeFiltrosColuna;
+    const correspondeEmcCtc = !somenteComEmcCtc || Number(i.emc_ctc || 0) > 0;
+    return correspondeBuscaGeral && correspondeFiltrosColuna && correspondeEmcCtc;
   });
 
   const totalEtapa = itensFiltrados.reduce((acc, i) => acc + Number(i.valor_total || 0), 0);
@@ -1153,14 +1155,25 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
 
           {/* Barra de busca, importação/exportação CSV e totalizador */}
           <div className="flex flex-wrap justify-between items-center gap-4">
-            <div className="relative w-full max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                placeholder="Filtrar por nº item, código, descrição, especificação ou processo..."
-                value={filtroTexto}
-                onChange={(e) => setFiltroTexto(e.target.value)}
-                className="border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-xs w-full bg-white"
-              />
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative w-full max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  placeholder="Filtrar por nº item, código, descrição, especificação ou processo..."
+                  value={filtroTexto}
+                  onChange={(e) => setFiltroTexto(e.target.value)}
+                  className="border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-xs w-full bg-white"
+                />
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={somenteComEmcCtc}
+                  onChange={(e) => setSomenteComEmcCtc(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                />
+                Somente itens com EMC/CTC maior que zero
+              </label>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -1358,7 +1371,15 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
                           className={`p-2 ${coluna.align === 'right' ? 'text-right' : coluna.align === 'center' ? 'text-center' : ''} ${coluna.cellClassName || ''}`}
                           title={coluna.key === 'especificacao' || coluna.key === 'detalhamento' ? i[coluna.key] : undefined}
                         >
-                          {coluna.render ? coluna.render(i) : i[coluna.key] ?? '-'}
+                          {coluna.key === 'detalhamento' ? (
+                            <div className="max-w-[36rem] whitespace-pre-wrap break-words">
+                              {i.detalhamento || '-'}
+                            </div>
+                          ) : coluna.render ? (
+                            coluna.render(i)
+                          ) : (
+                            i[coluna.key] ?? '-'
+                          )}
                         </td>
                       ))}
                       {isAdmin && (
