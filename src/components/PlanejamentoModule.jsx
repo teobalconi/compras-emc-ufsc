@@ -573,7 +573,9 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
 
       const { data: itensExistentes, error: erroItens } = await supabase
         .from('planejamento_itens')
-        .select('id, num_item, codigo_item, processo, descricao_resumida, emc_ctc')
+        .select(
+          'id, num_item, codigo_item, processo, descricao_resumida, qtd_total, valor_unitario, especificacao, unidade_medida, cod_siasg, responsavel_pesquisa, item_comp, item_excl, dem_excl, pecul, emc_ctc'
+        )
         .eq('ano', ano)
         .eq('etapa', etapaAtual);
       if (erroItens) throw new Error(`Erro ao carregar os itens da etapa: ${erroItens.message}`);
