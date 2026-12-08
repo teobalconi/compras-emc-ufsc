@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { fetchGoogleSheetCsv, parseGoogleSheetCsv } from '../lib/googleSheets';
 import { mapearAtasImportadas } from '../lib/atasVigentes';
@@ -46,7 +46,12 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
   const [filtro, setFiltro] = useState('');
   const [filtroPedidos, setFiltroPedidos] = useState('');
   const [filtroAtas, setFiltroAtas] = useState('');
+  const [somenteVigentes, setSomenteVigentes] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const barraAtasTopoRef = useRef(null);
+  const tabelaAtasScrollRef = useRef(null);
+  const tabelaAtasRef = useRef(null);
+  const [larguraTabelaAtas, setLarguraTabelaAtas] = useState(0);
 
   const [mostrarFormSaldo, setMostrarFormSaldo] = useState(false);
   const [novoSaldo, setNovoSaldo] = useState(SALDO_INICIAL);
@@ -414,6 +419,41 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
     }
   }
 
+  async function limparAtasVigentes() {
+    if (!isAdmin) return;
+    if (!atas.length) {
+      setFeedback('Não há dados de Atas Vigentes para limpar.');
+      return;
+    }
+    if (!window.confirm(
+      `Isso removerá as ${atas.length} atas importadas do app, mas não alterará a planilha de origem. Continuar?`
+    )) {
+      setFeedback('Limpeza das Atas Vigentes cancelada.');
+      return;
+    }
+
+    setFeedback('Limpando os dados de Atas Vigentes...');
+    const { error } = await supabase
+      .from('atas_vigentes_importacao')
+      .delete()
+      .eq('id', 1);
+    if (error) {
+      setFeedback(`❌ Erro ao limpar as Atas Vigentes: ${error.message}`);
+      return;
+    }
+
+    setAtas([]);
+    setAtasImportadoEm(null);
+    setFeedback('✅ Dados de Atas Vigentes removidos do app. A planilha de origem não foi alterada.');
+  }
+
+  function sincronizarRolagem(evento, destinoRef) {
+    const destino = destinoRef.current;
+    if (destino && destino.scrollLeft !== evento.currentTarget.scrollLeft) {
+      destino.scrollLeft = evento.currentTarget.scrollLeft;
+    }
+  }
+
   const saldosFiltrados = saldos.filter((s) =>
     `${s.edital_oficio} ${s.codigo} ${s.descricao} ${s.setor} ${s.item}`
       .toLowerCase()
@@ -436,11 +476,35 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
         .toLowerCase()
         .includes(filtroAtas.toLowerCase())
     )
+    .filter((ata) =>
+      !somenteVigentes || (ata.dias_restantes !== null && ata.dias_restantes >= 0)
+    )
     .sort((a, b) => {
       if (!a.fim_vigencia) return b.fim_vigencia ? 1 : 0;
       if (!b.fim_vigencia) return -1;
       return a.fim_vigencia.localeCompare(b.fim_vigencia);
     });
+
+  useEffect(() => {
+    const tabela = tabelaAtasRef.current;
+    if (aba !== 'atas' || !tabela) {
+      setLarguraTabelaAtas(0);
+      return undefined;
+    }
+
+    const medirTabela = () => {
+      const largura = tabela.scrollWidth;
+      setLarguraTabelaAtas((atual) => (atual === largura ? atual : largura));
+    };
+    medirTabela();
+    const observador = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(medirTabela) : null;
+    observador?.observe(tabela);
+    window.addEventListener('resize', medirTabela);
+    return () => {
+      observador?.disconnect();
+      window.removeEventListener('resize', medirTabela);
+    };
+  }, [aba, atasFiltradas.length]);
 
   return (
     <div className="space-y-5">
@@ -898,25 +962,49 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
               </p>
             </div>
             {isAdmin && (
-              <button
-                type="button"
-                onClick={importarAtasVigentes}
-                className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
-              >
-                <Upload className="h-4 w-4" />
-                Importar planilha
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={importarAtasVigentes}
+                  className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                >
+                  <Upload className="h-4 w-4" />
+                  Importar planilha
+                </button>
+                <button
+                  type="button"
+                  onClick={limparAtasVigentes}
+                  disabled={!atas.length}
+                  className="flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  title="Remove os dados importados do app sem alterar a planilha de origem"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Limpar dados
+                </button>
+              </div>
             )}
           </div>
 
-          <div className="relative w-full max-w-md">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              placeholder="Filtrar por processo, objeto, pregão ou observações..."
-              value={filtroAtas}
-              onChange={(e) => setFiltroAtas(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs"
-            />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative w-full max-w-md">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                placeholder="Filtrar por processo, objeto, pregão ou observações..."
+                value={filtroAtas}
+                onChange={(e) => setFiltroAtas(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs"
+              />
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={somenteVigentes}
+                onChange={(e) => setSomenteVigentes(e.target.checked)}
+                className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+              />
+              Somente atas vigentes
+              <span className="text-slate-500">(inclui vencimento próximo)</span>
+            </label>
           </div>
 
           {atas.length === 0 ? (
@@ -924,8 +1012,22 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
               Nenhuma ata importada. Configure a planilha em Equipe, Grupos & E-mails e clique em “Importar planilha”.
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
-              <table className="min-w-full divide-y divide-slate-200 text-xs">
+            <div className="space-y-1">
+              <div
+                ref={barraAtasTopoRef}
+                onScroll={(evento) => sincronizarRolagem(evento, tabelaAtasScrollRef)}
+                role="region"
+                aria-label="Rolagem horizontal no topo da tabela de Atas Vigentes"
+                className="h-5 overflow-x-auto overflow-y-hidden rounded-t-lg"
+              >
+                <div style={{ width: larguraTabelaAtas, minWidth: '100%', height: 1 }} />
+              </div>
+              <div
+                ref={tabelaAtasScrollRef}
+                onScroll={(evento) => sincronizarRolagem(evento, barraAtasTopoRef)}
+                className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm"
+              >
+              <table ref={tabelaAtasRef} className="min-w-full divide-y divide-slate-200 text-xs">
                 <thead className="bg-slate-800 text-white">
                   <tr>
                     <th className="p-2.5 text-left">Processo</th>
@@ -987,6 +1089,7 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </div>
