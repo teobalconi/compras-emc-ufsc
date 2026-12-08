@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { fetchGoogleSheetCsv, parseGoogleSheetCsv } from '../lib/googleSheets';
+import { mapearAtasImportadas } from '../lib/atasVigentes';
 import {
   parseNumeroBR,
   formatBRL,
@@ -35,74 +36,6 @@ const PEDIDO_INICIAL = {
   status: 'Solicitado',
   observacao: '',
 };
-
-function normalizarCabecalhoAta(valor) {
-  return String(valor ?? '')
-    .split(/\r?\n/)[0]
-    .replace(/\([^)]*\)/g, '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-function parseDataAtaISO(valor) {
-  const iso = parseDataBRtoISO(valor);
-  if (!iso) return null;
-  const [ano, mes, dia] = iso.split('-').map(Number);
-  const data = new Date(Date.UTC(ano, mes - 1, dia));
-  return data.getUTCFullYear() === ano && data.getUTCMonth() === mes - 1 && data.getUTCDate() === dia
-    ? iso
-    : null;
-}
-
-function mapearAtasImportadas(csv, intervalo) {
-  const linhas = parseGoogleSheetCsv(csv, intervalo, { includeRowNumbers: true });
-  if (!linhas.length) throw new Error('A planilha não contém atas para importar.');
-
-  const cabecalhos = new Set(
-    Object.keys(linhas[0])
-      .filter((cabecalho) => cabecalho !== '__source_row')
-      .map(normalizarCabecalhoAta)
-  );
-  const obrigatorios = ['processo', 'objeto', 'pregao', 'inicio vigencia', 'final vigencia'];
-  const ausentes = obrigatorios.filter((cabecalho) => !cabecalhos.has(cabecalho));
-  if (ausentes.length) {
-    throw new Error(`Cabeçalhos ausentes na planilha de Atas Vigentes: ${ausentes.join(', ')}.`);
-  }
-
-  return linhas.flatMap((linha) => {
-    const campos = Object.fromEntries(
-      Object.entries(linha)
-        .filter(([cabecalho]) => cabecalho !== '__source_row')
-        .map(([cabecalho, valor]) => [
-          normalizarCabecalhoAta(cabecalho),
-          String(valor ?? '').trim(),
-        ])
-    );
-    if (!campos.processo && !campos.objeto && !campos.pregao) return [];
-
-    const inicioRaw = campos['inicio vigencia'];
-    const fimRaw = campos['final vigencia'];
-    const inicioVigencia = parseDataAtaISO(inicioRaw);
-    const fimVigencia = parseDataAtaISO(fimRaw);
-    const numeroLinha = linha.__source_row;
-    if ((inicioRaw && !inicioVigencia) || !fimVigencia) {
-      throw new Error(`Data de vigência inválida na linha ${numeroLinha}; revise as colunas de início e fim.`);
-    }
-
-    return [{
-      processo: campos.processo,
-      objeto: campos.objeto,
-      pregao: campos.pregao,
-      inicio_vigencia: inicioVigencia,
-      fim_vigencia: fimVigencia,
-      etapa_calendario: campos['etapa do calendario'] || '',
-      observacoes: campos['itens compartilhados e ou observacoes'] || '',
-    }];
-  });
-}
 
 export default function ExecucaoModule({ ano, isAdmin = false }) {
   const [aba, setAba] = useState('saldo'); // 'saldo' | 'execucao' | 'atas'
@@ -496,14 +429,18 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
   const atasFiltradas = atas
     .map((ata) => ({
       ...ata,
-      dias_restantes: diffDaysFromToday(ata.fim_vigencia),
+      dias_restantes: ata.fim_vigencia ? diffDaysFromToday(ata.fim_vigencia) : null,
     }))
     .filter((ata) =>
       `${ata.processo} ${ata.objeto} ${ata.pregao} ${ata.etapa_calendario} ${ata.observacoes}`
         .toLowerCase()
         .includes(filtroAtas.toLowerCase())
     )
-    .sort((a, b) => a.fim_vigencia.localeCompare(b.fim_vigencia));
+    .sort((a, b) => {
+      if (!a.fim_vigencia) return b.fim_vigencia ? 1 : 0;
+      if (!b.fim_vigencia) return -1;
+      return a.fim_vigencia.localeCompare(b.fim_vigencia);
+    });
 
   return (
     <div className="space-y-5">
@@ -1004,12 +941,13 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {atasFiltradas.map((ata, idx) => {
-                    const status =
-                      ata.dias_restantes < 0
-                        ? 'Vencida'
-                        : ata.dias_restantes <= 30
-                        ? 'Vence em 30 dias'
-                        : 'Vigente';
+                    const status = ata.dias_restantes === null
+                      ? 'Vigência não informada'
+                      : ata.dias_restantes < 0
+                      ? 'Vencida'
+                      : ata.dias_restantes <= 30
+                      ? 'Vence em 30 dias'
+                      : 'Vigente';
                     return (
                       <tr key={`${ata.processo}-${ata.pregao}-${idx}`} className="align-top hover:bg-slate-50">
                         <td className="whitespace-nowrap p-2.5 font-mono">{ata.processo || '-'}</td>
@@ -1017,7 +955,9 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
                         <td className="whitespace-nowrap p-2.5 font-semibold">{ata.pregao || '-'}</td>
                         <td className="whitespace-nowrap p-2.5 text-center">{formatDateBR(ata.inicio_vigencia)}</td>
                         <td className="whitespace-nowrap p-2.5 text-center">{formatDateBR(ata.fim_vigencia)}</td>
-                        <td className="whitespace-nowrap p-2.5 text-center">{ata.dias_restantes} dias</td>
+                        <td className="whitespace-nowrap p-2.5 text-center">
+                          {ata.dias_restantes === null ? '-' : `${ata.dias_restantes} dias`}
+                        </td>
                         <td className="whitespace-nowrap p-2.5 text-center">{ata.etapa_calendario || '-'}</td>
                         <td className="min-w-64 whitespace-pre-wrap p-2.5">{ata.observacoes || '-'}</td>
                         <td className="whitespace-nowrap p-2.5 text-center">
@@ -1027,7 +967,9 @@ export default function ExecucaoModule({ ano, isAdmin = false }) {
                                 ? 'bg-red-100 text-red-800'
                                 : status === 'Vence em 30 dias'
                                 ? 'bg-amber-100 text-amber-800'
-                                : 'bg-emerald-100 text-emerald-800'
+                                : status === 'Vigente'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-100 text-slate-700'
                             }`}
                           >
                             {status}
