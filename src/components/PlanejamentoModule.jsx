@@ -3,7 +3,11 @@ import Papa from 'papaparse';
 import { supabase, dispararAutomacaoGitHub } from '../lib/supabase';
 import { parseNumeroBR, formatBRL } from '../lib/utils';
 import { fetchGoogleSheetCsv, parseGoogleSheetCsv } from '../lib/googleSheets';
-import { indexarItensPlanejamento } from '../lib/planejamentoItemMatching';
+import {
+  associarEmcCtcAosItens,
+  extrairEmcCtcDaPlanilha,
+  planejarImportacaoItens,
+} from '../lib/planejamentoImport';
 import {
   Calendar,
   Trash2,
@@ -72,21 +76,6 @@ const COLUNAS_PLANEJAMENTO = [
   { key: 'sd', label: 'SD' },
 ];
 
-function parseValorEmcCtc(valor) {
-  const texto = String(valor ?? '').trim();
-  if (!texto) return 0;
-  const normalizado = texto.replace(/[R$\s]/g, '');
-  const numero = Number(
-    normalizado.includes(',')
-      ? normalizado.replace(/\./g, '').replace(',', '.')
-      : normalizado
-  );
-  if (!Number.isFinite(numero)) {
-    throw new Error(`O valor "${texto}" na coluna EMC/CTC não é numérico.`);
-  }
-  return numero;
-}
-
 export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false }) {
   const [aba, setAba] = useState('etapa-1'); // 'etapa-1'..'etapa-5' | 'cronograma'
   const [itens, setItens] = useState([]);
@@ -108,7 +97,7 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
   const [filtrosColunas, setFiltrosColunas] = useState({});
   const [colunasOcultas, setColunasOcultas] = useState([]);
   const [mostrarColunas, setMostrarColunas] = useState(false);
-  const [importandoEmcCtc, setImportandoEmcCtc] = useState(false);
+  const [importandoPlanilha, setImportandoPlanilha] = useState(false);
   const [limpandoEtapa, setLimpandoEtapa] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -439,7 +428,9 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
           especificacao: r['Especificação'] || r['especificacao'] || '',
           detalhamento: r['Detalhamento (especificação complementar)'] || r['detalhamento'] || '',
           valor_unitario: parseNumeroBR(r['Valor unitário'] || r['valor_unitario']),
-          emc_ctc: parseNumeroBR(r['EMC/CTC'] || r['emc_ctc']),
+          ...('EMC/CTC' in r || 'emc_ctc' in r
+            ? { emc_ctc: parseNumeroBR(r['EMC/CTC'] || r['emc_ctc']) }
+            : {}),
           sd: r['SD'] || r['sd'] || '',
           ...(incluirLinhaOrigem ? { __source_row: r.__source_row } : {}),
         })),
@@ -505,139 +496,90 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
 
   async function importarFontePlanilha() {
     if (!isAdmin) return;
-    if (!etapaAtual) return;
-    setFeedback('Lendo a planilha configurada...');
-    const { data: fonte, error } = await supabase
-      .from('fontes_planilha')
-      .select('spreadsheet_id, gid, intervalo')
-      .eq('source_key', `planejamento_etapa_${etapaAtual}`)
-      .maybeSingle();
-
-    if (error) {
-      setFeedback(`❌ Erro ao carregar a fonte da Etapa ${etapaAtual}: ${error.message}`);
-      return;
-    }
-    if (!fonte?.spreadsheet_id || !fonte?.gid) {
-      setFeedback(`❌ Configure o link e o gid da planilha da Etapa ${etapaAtual} em Equipe, Grupos & E-mails.`);
-      return;
-    }
+    if (!etapaAtual || importandoPlanilha) return;
+    setImportandoPlanilha(true);
+    setFeedback(`Lendo a planilha da Etapa ${etapaAtual}...`);
 
     try {
-      const csv = await fetchGoogleSheetCsv(supabase, {
-        spreadsheetId: fonte.spreadsheet_id,
-        gid: fonte.gid,
-      });
-      await importarRegistros(mapearItensImportados(csv, fonte.intervalo), 'planilha');
-    } catch (error) {
-      setFeedback(`❌ ${error.message}`);
-    }
-  }
-
-  async function importarEmcCtcFonte() {
-    if (!isAdmin) return;
-    if (!etapaAtual || importandoEmcCtc) return;
-    setImportandoEmcCtc(true);
-    setFeedback(`Lendo os dados EMC/CTC da Etapa ${etapaAtual}...`);
-
-    try {
-      const { data: fonte, error: erroFonte } = await supabase
+      const { data: fonte, error } = await supabase
         .from('fontes_planilha')
         .select('spreadsheet_id, gid, intervalo, intervalo_emc_ctc')
         .eq('source_key', `planejamento_etapa_${etapaAtual}`)
         .maybeSingle();
-      if (erroFonte) throw new Error(`Erro ao carregar a fonte da etapa: ${erroFonte.message}`);
-      if (!fonte?.spreadsheet_id || !fonte?.gid || !fonte?.intervalo || !fonte?.intervalo_emc_ctc) {
-        throw new Error(`Configure os dois intervalos da planilha da Etapa ${etapaAtual} em Equipe, Grupos & E-mails.`);
+      if (error) throw new Error(`Erro ao carregar a fonte da Etapa ${etapaAtual}: ${error.message}`);
+      if (!fonte?.spreadsheet_id || !fonte?.gid || !fonte?.intervalo) {
+        throw new Error(`Configure o link, o gid e o intervalo da planilha da Etapa ${etapaAtual} em Equipe, Grupos & E-mails.`);
       }
 
       const csv = await fetchGoogleSheetCsv(supabase, {
         spreadsheetId: fonte.spreadsheet_id,
         gid: fonte.gid,
       });
-      const itensDaPlanilha = mapearItensImportados(csv, fonte.intervalo, true);
-      if (itensDaPlanilha.tipo !== 'itens' || !itensDaPlanilha.registros.length) {
-        throw new Error('O intervalo principal não contém itens para associar aos valores EMC/CTC.');
+      const importacao = mapearItensImportados(csv, fonte.intervalo, true);
+
+      if (importacao.tipo !== 'itens') {
+        await importarRegistros(mapearItensImportados(csv, fonte.intervalo), 'planilha');
+        return;
+      }
+      if (!importacao.registros.length) {
+        throw new Error('Nenhuma linha de item encontrada no intervalo configurado.');
       }
 
-      const linhasEmcCtc = parseGoogleSheetCsv(csv, fonte.intervalo_emc_ctc, {
-        includeRowNumbers: true,
-        includeEmptyRows: true,
-      });
-      const cabecalhoEmcCtc = Object.keys(linhasEmcCtc[0] || {}).find((chave) => chave !== '__source_row');
-      if (cabecalhoEmcCtc?.trim().toLocaleLowerCase('pt-BR') !== 'emc/ctc') {
-        throw new Error('O intervalo EMC/CTC precisa começar na célula do cabeçalho, por exemplo BQ5:BQ.');
+      let itensPlanilha = importacao.registros;
+      const usaEmcCtc = Boolean(fonte.intervalo_emc_ctc?.trim());
+      if (usaEmcCtc) {
+        const emcPlanilha = extrairEmcCtcDaPlanilha(csv, fonte.intervalo_emc_ctc);
+        const { itens, erros } = associarEmcCtcAosItens(itensPlanilha, emcPlanilha);
+        if (erros.length) {
+          const amostra = erros
+            .slice(0, 5)
+            .map(({ linha, motivo }) => `${linha} (${motivo})`)
+            .join(', ');
+          throw new Error(
+            `Não foi possível ler o EMC/CTC de ${erros.length} linha(s) no intervalo ${fonte.intervalo_emc_ctc}. Linhas e motivo: ${amostra}.`
+          );
+        }
+        itensPlanilha = itens;
       }
-      const emcCtcPorLinha = new Map(
-        linhasEmcCtc.map((linha) => [linha.__source_row, linha[cabecalhoEmcCtc]])
-      );
 
       const { data: itensExistentes, error: erroItens } = await supabase
         .from('planejamento_itens')
         .select(
-          'id, num_item, codigo_item, processo, descricao_resumida, qtd_total, valor_unitario, especificacao, unidade_medida, cod_siasg, responsavel_pesquisa, item_comp, item_excl, dem_excl, pecul, emc_ctc'
+          'id, num_item, qtd_total, processo, responsavel_pesquisa, item_comp, item_excl, dem_excl, pecul, cod_siasg, codigo_item, unidade_medida, descricao_resumida, especificacao, detalhamento, valor_unitario, emc_ctc, sd'
         )
         .eq('ano', ano)
-        .eq('etapa', etapaAtual);
+        .eq('etapa', etapaAtual)
+        .order('created_at', { ascending: true });
       if (erroItens) throw new Error(`Erro ao carregar os itens da etapa: ${erroItens.message}`);
 
-      const indiceItens = indexarItensPlanejamento(itensExistentes || []);
-      const atualizacoes = [];
-      const linhasSemCorrespondencia = [];
-      const idsUsados = new Set();
-      for (const itemPlanilha of itensDaPlanilha.registros) {
-        if (!emcCtcPorLinha.has(itemPlanilha.__source_row)) {
-          linhasSemCorrespondencia.push({
-            linha: itemPlanilha.__source_row,
-            motivo: 'valor EMC/CTC ausente no intervalo configurado',
-          });
-          continue;
-        }
-        const correspondencia = indiceItens.buscar(itemPlanilha, idsUsados);
-        if (correspondencia.status !== 'encontrado') {
-          const motivo = {
-            ambiguo: 'identificação duplicada nos itens importados',
-            ja_associado: 'item já associado a outra linha',
-            nao_encontrado: 'item não localizado no ano/etapa selecionado',
-          }[correspondencia.status];
-          linhasSemCorrespondencia.push({ linha: itemPlanilha.__source_row, motivo });
-          continue;
-        }
-        const itemExistente = correspondencia.item;
-        idsUsados.add(itemExistente.id);
-        const valor = parseValorEmcCtc(emcCtcPorLinha.get(itemPlanilha.__source_row));
-        if (Number(itemExistente.emc_ctc || 0) !== valor) {
-          atualizacoes.push({ id: itemExistente.id, valor });
-        }
-      }
+      const plano = planejarImportacaoItens({ itensPlanilha, itensExistentes: itensExistentes || [] });
 
-      if (linhasSemCorrespondencia.length) {
-        const amostra = linhasSemCorrespondencia
-          .slice(0, 5)
-          .map(({ linha, motivo }) => `${linha} (${motivo})`)
-          .join(', ');
-        setFeedback(
-          `❌ Não foi possível associar ${linhasSemCorrespondencia.length} linha(s) da planilha aos itens da Etapa ${etapaAtual}. Verifique se os itens estão importados no ano ${ano} e se não há itens duplicados. Linhas e motivo: ${amostra}.`
-        );
+      if (!plano.insercoes.length && !plano.atualizacoes.length) {
+        setFeedback(`✅ Os itens e os valores EMC/CTC da Etapa ${etapaAtual} já estavam atualizados.`);
         return;
       }
 
-      if (
-        !window.confirm(
-          `Sincronizar os valores EMC/CTC de ${itensDaPlanilha.registros.length} itens para a Etapa ${etapaAtual} de ${ano}? Células vazias na coluna BQ serão definidas como 0.`
-        )
-      ) {
-        setFeedback('Importação EMC/CTC cancelada.');
+      const resumo = [];
+      if (plano.insercoes.length) resumo.push(`${plano.insercoes.length} item(ns) novo(s)`);
+      if (plano.atualizacoes.length) resumo.push(`atualização de EMC/CTC em ${plano.atualizacoes.length} item(ns)`);
+      const confirmado = window.confirm(
+        `Importar a planilha para a Etapa ${etapaAtual} de ${ano}? Serão ${resumo.join(' e ')}. Nenhum item existente será apagado.${
+          usaEmcCtc ? ' Células vazias na coluna EMC/CTC serão definidas como 0.' : ''
+        }`
+      );
+      if (!confirmado) {
+        setFeedback('Importação cancelada.');
         return;
       }
 
       let totalAtualizado = 0;
-      for (let inicio = 0; inicio < atualizacoes.length; inicio += 20) {
-        const lote = atualizacoes.slice(inicio, inicio + 20);
+      for (let inicio = 0; inicio < plano.atualizacoes.length; inicio += 20) {
+        const lote = plano.atualizacoes.slice(inicio, inicio + 20);
         const resultados = await Promise.all(
-          lote.map(({ id, valor }) =>
+          lote.map(({ id, emc_ctc }) =>
             supabase
               .from('planejamento_itens')
-              .update({ emc_ctc: valor })
+              .update({ emc_ctc })
               .eq('id', id)
               .eq('ano', ano)
               .eq('etapa', etapaAtual)
@@ -656,16 +598,20 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
         }
       }
 
-      setFeedback(
-        totalAtualizado
-          ? `✅ EMC/CTC atualizado em ${totalAtualizado} item(ns) da Etapa ${etapaAtual} (${ano}).`
-          : `✅ Os valores EMC/CTC da Etapa ${etapaAtual} já estavam atualizados.`
-      );
+      if (plano.insercoes.length) {
+        const { error: erroInsercao } = await supabase.from('planejamento_itens').insert(plano.insercoes);
+        if (erroInsercao) throw new Error(`Erro ao importar itens: ${erroInsercao.message}`);
+      }
+
+      const partes = [];
+      if (plano.insercoes.length) partes.push(`${plano.insercoes.length} item(ns) incluído(s)`);
+      if (totalAtualizado) partes.push(`EMC/CTC atualizado em ${totalAtualizado} item(ns)`);
+      setFeedback(`✅ Importação da Etapa ${etapaAtual} (${ano}) concluída: ${partes.join(', ')}.`);
       carregarDados();
     } catch (error) {
       setFeedback(`❌ ${error.message}`);
     } finally {
-      setImportandoEmcCtc(false);
+      setImportandoPlanilha(false);
     }
   }
 
@@ -1188,18 +1134,14 @@ export default function PlanejamentoModule({ ano, onYearCreated, isAdmin = false
               </label>
               <button
                 onClick={importarFontePlanilha}
-                className="bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Importar planilha da Etapa {etapaAtual}
-              </button>
-              <button
-                onClick={importarEmcCtcFonte}
-                disabled={importandoEmcCtc}
+                disabled={importandoPlanilha}
+                title="Importa os itens e, no mesmo passo, a coluna EMC/CTC do intervalo configurado."
                 className="bg-white border border-slate-300 hover:bg-slate-100 disabled:cursor-wait disabled:opacity-60 text-slate-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${importandoEmcCtc ? 'animate-spin' : ''}`} />
-                {importandoEmcCtc ? 'Importando EMC/CTC...' : `Importar EMC/CTC da Etapa ${etapaAtual}`}
+                <RefreshCw className={`w-3.5 h-3.5 ${importandoPlanilha ? 'animate-spin' : ''}`} />
+                {importandoPlanilha
+                  ? 'Importando planilha...'
+                  : `Importar itens + EMC/CTC da Etapa ${etapaAtual}`}
               </button>
               <button
                 onClick={exportarCSV}

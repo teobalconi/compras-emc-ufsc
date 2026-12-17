@@ -616,6 +616,9 @@ export default function ConfigAutomacoes({ isAdmin = false }) {
                   placeholder="Ex.: BQ5:BQ"
                   className="border border-slate-300 p-2 rounded-lg font-normal"
                 />
+                <span className="font-normal text-[11px] text-slate-500">
+                  Lido junto com os itens na importação da planilha da etapa.
+                </span>
               </label>
             )}
             <div className="md:col-span-7 flex justify-end">
